@@ -3177,11 +3177,18 @@ void RezDock::refresh3DLines()
 	{
 		return;
 	}
-	// čáry ve 3D vypnuté (a pomocný řez zavřený) → nepočítat; přepočítá se po zapnutí „čáry“
-	const bool linesWanted = va || ( v3 && m_view3D->linesShown() );
-	if ( !linesWanted )
+	// čáry se počítají jen pro okna, kde je zaškrtnuté „čáry“ (3D náhled i pomocný řez zvlášť);
+	// okno s vypnutými čarami se nepřestavuje ani nepřekresluje, po zapnutí „čáry“ si je vyžádá (linesNeeded)
+	const bool want3 = v3 && m_view3D->linesShown();
+	const bool wantA = va && m_viewAux->linesShown();
+	const bool linesWanted = want3 || wantA;
+	if ( v3 && !want3 )
 	{
 		m_view3D->setLinesStale();
+	}
+	if ( va && !wantA )
+	{
+		m_viewAux->setLinesStale();
 	}
 	std::vector<View3D::Line> lines;
 	ccGenericPointCloud* c = cloud();
@@ -3288,7 +3295,7 @@ void RezDock::refresh3DLines()
 			m.pts = { CCVector3d( m_auxPA.x, m_auxPA.y, zp ), CCVector3d( m_auxPB.x, m_auxPB.y, zp ) };
 			lines3.push_back( m );
 		}
-		if ( linesWanted )
+		if ( want3 )
 		{
 			m_view3D->setLines( lines3 );
 		}
@@ -3327,7 +3334,7 @@ void RezDock::refresh3DLines()
 		m_view3D->setSurveyPoints( sps, ccColor::Rgb( static_cast<ColorCompType>( cm.red() ), static_cast<ColorCompType>( cm.green() ), static_cast<ColorCompType>( cm.blue() ) ),
 		                           ccColor::Rgb( static_cast<ColorCompType>( cn.red() ), static_cast<ColorCompType>( cn.green() ), static_cast<ColorCompType>( cn.blue() ) ) );
 	}
-	if ( va )
+	if ( wantA )
 	{
 		m_viewAux->setLines( lines );
 	}
