@@ -50,7 +50,7 @@ Dvojklik na kartu pás sbalí / rozbalí.
 | Ikona | Nástroj | Klávesa | Postup |
 |---|---|---|---|
 | tužka | Kreslit (zap/vyp) | | |
-| šipka | Výběr | 1 | klik = vybrat, Ctrl+klik = přidat/ubrat, okno tažením (zleva = jen uvnitř, zprava = i křížem; texty a kóty podle celého obrysu písmen), Ctrl+A = vše; prvky přes sebe: po kliku pravé tlačítko přepíná na další prvek v místě kliku, po posledním výběr zruší; modré úchopy na koncích = přesun konce; s výběrem Del/8 smaže, 3→1/3→2 kopie/přesun celého výběru, F1–F5 / hladina a F6 změní hladinu / zakrytí |
+| šipka | Výběr | 1 | klik = vybrat, Ctrl+klik = přidat/ubrat, okno tažením (zleva = jen uvnitř, zprava = i křížem; texty a kóty podle celého obrysu písmen), Ctrl+A = vše; prvky přes sebe: po kliku pravé tlačítko přepíná na další prvek v místě kliku, po posledním výběr zruší; modré úchopy na koncích = přesun konce; s výběrem Del/8 smaže, 3→1/3→2 kopie/přesun celého výběru, F1–F5 / hladina a F6 změní hladinu / zakrytí; seznam hladin ukazuje hladinu výběru (prázdný = výběr z více hladin) |
 | čára | Čára | Q | body, pravé kliknutí ukončí; **Enter bez čísla = další úsek kolmo na předchozí** (jen ten jeden úsek, pro další kolmici zase Enter) |
 | oblouk | Oblouk | E | tři body podle metody v pásu: *začátek–střed–konec* (střed = bod uprostřed oblouku, oblouk jde přes všechny tři body), *začátek–konec–střed* (třetí bod uprostřed oblouku), *střed kružnice* (začátek–střed kružnice–konec, směr podle pohybu myši); do DGN jako skutečný oblouk; lze vybrat, přesunout, kopírovat, otočit, smazat, změnit hladinu a upravit po kružnici: **Rozdělit** (2 body = smazat část, stejný bod = rozdělit), **Prodloužit/zkrátit** (konec ke kurzoru nebo zadaná délka po oblouku), **Oříznout k prvku** (oblouk jako hranice i jako ořezávaný prvek), **Rozdělit čarou**, **Rovnoběžně** (soustředný oblouk), **Upravit prvek** / úchop (konec po kružnici). Roh a vložit/smazat vrchol oblouk neberou |
 | čára s body | Čára z mračna | V | klik k bodům řezu (na líc zdi) → čára proložená body (náhled modře); klik na ni nebo Enter = potvrdit, klik jinam = potvrdit a hned další, pravé = zahodit. Oba konce se napojí v rohu na okolní nakreslené čáry v libovolném pořadí (L roh = obě čáry do průsečíku, T = nová čára k čáře), téměř kolmá se srovná na 90°. *Mezera* = kolik bodů smí chybět (dveře/okna = konec čáry), *tol.* = rozptyl líce, *roh do* = jak daleko od konce čáry smí být průsečík, aby se konec napojil do rohu (výchozí 5 cm; dál čára končí, kde končí body) |
@@ -139,6 +139,7 @@ a v pohledu (do hloubky pohledu) samy sklopí do roviny. Do DGN řezů a pohled�
 malý křížek s číslem na vlastní hladině (okno Uložit, výchozí hladina 16, křížek 4 cm = polovina ramene 0,02 m); do půdorysu ne.
 Výšky si v řezech vynesete nástrojem **Kóta** jen tam, kde je potřebujete.
 Jednotlivé soubory jdou vypnout zaškrtnutím v seznamu objektů (skupina *Výkres (Řezy)*).
+**Odebrat body…**: nabídka načtených souborů (název a počet bodů, při více souborech i *Všechny soubory*) → po potvrzení se celý soubor z výkresu odebere (nejde vrátit Ctrl+Z, jde znovu načíst).
 **Výšky bodů** (karta Body): výška pod číslem bodu, *Bpv* nebo *místní* (k ±0,000 z panelu); jde vypnout zvlášť; jen na obrazovce, jen body s výškou.
 Barvy značky, čísla, kódu a výšky a tmavý podklad pod textem: *Barvy bodů…*
 

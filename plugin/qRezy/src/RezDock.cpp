@@ -15,6 +15,7 @@
 #include "ccGLWindowInterface.h"
 #include "ccMainAppInterface.h"
 
+#include <climits>
 #include <cc2DViewportObject.h>
 #include <ccGenericPointCloud.h>
 
@@ -198,6 +199,12 @@ RezDock::RezDock( ccMainAppInterface* app, QWidget* parent )
 	// signály kreslení
 	connect( m_draw, &DrawTool::statusChanged, this, &RezDock::onStatus );
 	connect( m_draw, &DrawTool::categoryChanged, this, [this]( int c ) { const QSignalBlocker b( m_catCombo ); m_catCombo->setCurrentIndex( std::max( 0, m_catCombo->findData( c ) ) ); } );
+	connect( m_draw, &DrawTool::selectionCategoryChanged, this, [this]( int c )
+	{
+		// hladina výběru; smíšený výběr = prázdný seznam
+		const QSignalBlocker b( m_catCombo );
+		m_catCombo->setCurrentIndex( c == INT_MIN ? -1 : std::max( 0, m_catCombo->findData( c ) ) );
+	} );
 	m_draw->setSliceProvider( [this]() { return slicePlanes(); } );
 	m_draw->setZeroProvider( [this]() { return m_zero ? m_zero->value() : 0.0; } );
 	{
@@ -841,6 +848,10 @@ void RezDock::refreshCatCombo()
 		m_catCombo->addItem( Icons::colorSwatch( ls[i].color, false ), key + ls[i].name, ls[i].id );
 	}
 	m_catCombo->setCurrentIndex( std::max( 0, m_catCombo->findData( cur ) ) );
+	if ( m_draw )
+	{
+		m_draw->resyncSelCategory();
+	}
 }
 
 std::vector<std::array<double, 4>> RezDock::slicePlanes() const
@@ -1184,7 +1195,8 @@ void RezDock::buildToolbar()
 	m_catCombo->setToolTip( QStringLiteral( "Hladina (F1–F5); s výběrem změní vybrané" ) );
 	m_catCombo->setMinimumWidth( 150 );
 	refreshCatCombo();
-	connect( m_catCombo, qOverload<int>( &QComboBox::currentIndexChanged ), this, [this]( int i ) { m_draw->setCategory( m_catCombo->itemData( i ).toInt() ); focusView(); } );
+	// activated: i když seznam už ukazuje zvolenou hladinu (jinak by se výběr nepřehodil)
+	connect( m_catCombo, qOverload<int>( &QComboBox::activated ), this, [this]( int i ) { if ( i >= 0 ) { m_draw->setCategory( m_catCombo->itemData( i ).toInt() ); } focusView(); } );
 	QAction* symb = mkAct( "layers", QStringLiteral( "Hladiny a barvy…" ), QStringLiteral( "Hladina, barva, tloušťka a styl čar ve výstupním DGN" ) );
 	connect( symb, &QAction::triggered, this, &RezDock::editSymbology );
 
@@ -1359,6 +1371,88 @@ void RezDock::buildToolbar()
 		}
 		focusView();
 	} );
+	QAction* ptRemove = mkAct( "trash", QStringLiteral( "Odebrat body…" ), QStringLiteral( "Odebrat celý načtený soubor bodů z výkresu" ) );
+	connect( ptRemove, &QAction::triggered, this, [this]()
+	{
+		ccHObject* group = m_draw->drawingGroup( false );
+		std::vector<ccHObject*> files;
+		if ( group )
+		{
+			for ( unsigned i = 0; i < group->getChildrenNumber(); ++i )
+			{
+				ccHObject* ch = group->getChild( i );
+				if ( ch && ch->isA( CC_TYPES::POINT_CLOUD ) && ch->hasMetaData( "qRezy.points" ) )
+				{
+					files.push_back( ch );
+				}
+			}
+		}
+		if ( files.empty() )
+		{
+			QMessageBox::information( this, QStringLiteral( "Řezy" ), QStringLiteral( "Nejsou načtené žádné body." ) );
+			return;
+		}
+		const QString prefix = QStringLiteral( "Body: " );
+		QMenu menu( this );
+		for ( size_t k = 0; k < files.size(); ++k )
+		{
+			QString name = files[k]->getName();
+			if ( name.startsWith( prefix ) )
+			{
+				name = name.mid( prefix.size() );
+			}
+			const unsigned n = static_cast<ccGenericPointCloud*>( files[k] )->size();
+			QAction* a = menu.addAction( QStringLiteral( "%1  (%2 b.)" ).arg( name ).arg( n ) );
+			a->setData( static_cast<int>( k ) );
+		}
+		if ( files.size() > 1 )
+		{
+			menu.addSeparator();
+			QAction* all = menu.addAction( QStringLiteral( "Všechny soubory" ) );
+			all->setData( -1 );
+		}
+		QAction* chosen = menu.exec( QCursor::pos() );
+		if ( !chosen )
+		{
+			return;
+		}
+		const int k = chosen->data().toInt();
+		std::vector<ccHObject*> rm;
+		if ( k < 0 )
+		{
+			rm = files;
+		}
+		else
+		{
+			rm.push_back( files[static_cast<size_t>( k )] );
+		}
+		QString what;
+		if ( rm.size() == 1 )
+		{
+			QString nm = rm[0]->getName();
+			if ( nm.startsWith( prefix ) )
+			{
+				nm = nm.mid( prefix.size() );
+			}
+			what = QStringLiteral( "soubor bodů " ) + QChar( 0x201E ) + nm + QChar( 0x201C );
+		}
+		else
+		{
+			what = QStringLiteral( "všechny soubory bodů (%1)" ).arg( rm.size() );
+		}
+		const QString ask = QStringLiteral( "Odebrat %1 z výkresu?\nNejde vrátit zpět (Ctrl+Z), body lze znovu načíst." ).arg( what );
+		if ( QMessageBox::question( this, QStringLiteral( "Řezy" ), ask ) != QMessageBox::Yes )
+		{
+			return;
+		}
+		for ( ccHObject* o : rm )
+		{
+			m_app->removeFromDB( o, true );
+		}
+		m_draw->refreshDisplay();
+		refresh3DLines();
+		focusView();
+	} );
 	connect( ptLoad, &QAction::triggered, this, [this, ptShow]()
 	{
 		if ( !cloud() )
@@ -1525,6 +1619,8 @@ void RezDock::buildToolbar()
 		RibbonColumn b2 = bg.column();
 		b2.addSmall( ptHeights );
 		b2.widget( ptHFmt );
+		RibbonColumn b3 = bg.column();
+		b3.addSmall( ptRemove );
 		RibbonGroup dg = r->addGroup( pDraw, QStringLiteral( "Kóty" ) );
 		dg.addBig( T( DrawTool::Mode::Dim ), QStringLiteral( "J" ) );
 		RibbonColumn dc = dg.column();
@@ -3060,7 +3156,7 @@ void RezDock::setDrawing( bool on )
 		return;
 	}
 	m_draw->setFrame( frameFor( m_activeView ) );
-	m_draw->setCategory( m_catCombo->currentData().toInt() );
+	m_draw->setCategory( m_draw->category() );
 	m_draw->setHidden( m_hiddenAct->isChecked() );
 	m_draw->setOrtho( m_orthoAct->isChecked() );
 	m_draw->setTracking( m_trackAct->isChecked() );

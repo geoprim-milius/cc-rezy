@@ -15,6 +15,7 @@
 #include <ccPolyline.h>
 
 #include <array>
+#include <climits>
 #include <map>
 #include <set>
 
@@ -610,6 +611,8 @@ void DrawTool::setCategory( int cat )
 	updateTip();
 	updateStatus();
 	Q_EMIT categoryChanged( m_category );
+	m_lastSelCat = -12345;
+	emitSelCategory();
 }
 
 void DrawTool::setHidden( bool hidden )
@@ -8734,6 +8737,46 @@ std::vector<DrawTool::VisPoint> DrawTool::framePoints( const DrawFrame& frame, s
 	return out;
 }
 
+void DrawTool::emitSelCategory()
+{
+	// hladina výběru (jednotná / smíšená); bez výběru aktuální hladina kreslení
+	int cat = m_category;
+	bool first = true;
+	ccHObject* group = m_selSet.empty() ? nullptr : drawingGroup( false );
+	const std::set<ccPolyline*> sel( m_selSet.begin(), m_selSet.end() );
+	const unsigned nCh = group ? group->getChildrenNumber() : 0;
+	for ( unsigned i = 0; i < nCh; ++i )
+	{
+		ccHObject* o = group->getChild( i );
+		if ( !o || !o->isA( CC_TYPES::POLY_LINE ) )
+		{
+			continue;
+		}
+		ccPolyline* p = static_cast<ccPolyline*>( o );
+		int c0;
+		bool h0;
+		if ( !sel.count( p ) || !lineAttrs( p, c0, h0 ) )
+		{
+			continue;
+		}
+		if ( first )
+		{
+			cat = c0;
+			first = false;
+		}
+		else if ( c0 != cat )
+		{
+			cat = INT_MIN;
+			break;
+		}
+	}
+	if ( cat != m_lastSelCat )
+	{
+		m_lastSelCat = cat;
+		Q_EMIT selectionCategoryChanged( cat );
+	}
+}
+
 void DrawTool::refreshLayer()
 {
 	PerfScope perf_( "refreshLayer" );
@@ -8741,6 +8784,7 @@ void DrawTool::refreshLayer()
 	{
 		return;
 	}
+	emitSelCategory();
 	m_layer->items.clear();
 	// půdorys jako reference v pohledu (pod kresbou pohledu) a vodicí čáry
 	if ( !m_frame.plan && !m_viewRef.empty() )

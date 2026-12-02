@@ -124,6 +124,8 @@ public:
 
 	void setCategory( int cat );
 	int category() const { return m_category; }
+	//! znovu oznámit hladinu výběru (po přestavění seznamu hladin)
+	void resyncSelCategory() { m_lastSelCat = -12345; emitSelCategory(); }
 	void setHidden( bool hidden );
 	bool hidden() const { return m_hidden; }
 	void setMode( Mode m );
@@ -329,6 +331,8 @@ public:
 Q_SIGNALS:
 	void statusChanged( const QString& text );
 	void categoryChanged( int cat );
+	//! hladina výběru pro rozbalovací seznam: id hladiny, INT_MIN = výběr z více hladin
+	void selectionCategoryChanged( int cat );
 	void hiddenChanged( bool hidden );
 	void orthoChanged( bool on );
 	void modeChanged( Mode m );
@@ -487,6 +491,7 @@ private:
 	std::vector<VisPoint> visiblePoints() const;
 	std::vector<VisPoint> framePoints( const DrawFrame& f, std::vector<CCVector3d>* local = nullptr ) const;
 	void refreshLayer();
+	void emitSelCategory();
 	ccPolyline* addText( const CCVector2d& P, const QString& text, UndoItem* undo );
 	static bool isText( const ccHObject* obj );
 	//! kóta: geometrie v lokálních 3D souřadnicích (úsečky po dvojicích, počátky a texty)
@@ -596,6 +601,7 @@ private:
 	bool m_pinVisible = true;
 	int m_refView = -1;
 	std::vector<ccPolyline*> m_selSet; //!< výběr
+	int m_lastSelCat = -12345;          //!< naposledy oznámená hladina výběru
 	bool m_winPressed = false;         //!< výběr: levé stisknuto
 	bool m_winDragging = false;        //!< výběr oknem
 	QPoint m_winStart;
