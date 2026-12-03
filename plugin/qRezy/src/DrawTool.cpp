@@ -6630,6 +6630,13 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 			if ( event->type() == QEvent::KeyPress )
 				setMode( Mode::Door );
 		}
+		else if ( plain && k == Qt::Key_B )
+		{
+			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
+			{
+				Q_EMIT showPointsKey(); // B = změřené body zobrazit / skrýt
+			}
+		}
 		else if ( plain && k == Qt::Key_H )
 		{
 			if ( event->type() == QEvent::KeyPress )

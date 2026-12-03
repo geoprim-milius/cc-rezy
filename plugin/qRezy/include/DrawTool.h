@@ -334,6 +334,8 @@ Q_SIGNALS:
 	//! hladina výběru pro rozbalovací seznam: id hladiny, INT_MIN = výběr z více hladin
 	void selectionCategoryChanged( int cat );
 	void hiddenChanged( bool hidden );
+	//! klávesa B: zobrazit / skrýt změřené body (tlačítko Zobrazit body)
+	void showPointsKey();
 	void orthoChanged( bool on );
 	void modeChanged( Mode m );
 	//! klávesa vodicích čar v řezu / pohledu: 0 = N (svislé z půdorysu), 1 = M (vodorovné z reference)

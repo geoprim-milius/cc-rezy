@@ -1340,7 +1340,7 @@ void RezDock::buildToolbar()
 
 	// --- změřené body
 	QAction* ptLoad = mkAct( "points", QStringLiteral( "Načíst\nbody" ), QStringLiteral( "Seznam souřadnic S-JTSK: číslo Y X [Z] [kód]" ) );
-	QAction* ptShow = mkAct( "points", QStringLiteral( "Zobrazit body" ), QStringLiteral( "Zobrazit body a uchopovat na ně" ), true );
+	QAction* ptShow = mkAct( "points", QStringLiteral( "Zobrazit body" ), QStringLiteral( "Zobrazit body a uchopovat na ně (klávesa B)" ), true );
 	ptShow->setChecked( true );
 	QAction* ptCodes = mkAct( "text", QStringLiteral( "Kódy bodů" ), QStringLiteral( "Zobrazit kódy bodů" ), true );
 	ptCodes->setChecked( true );
@@ -1525,6 +1525,7 @@ void RezDock::buildToolbar()
 		focusView();
 	} );
 	connect( ptShow, &QAction::toggled, this, [this]( bool on ) { m_draw->setShowPoints( on ); focusView(); } );
+	connect( m_draw, &DrawTool::showPointsKey, ptShow, &QAction::toggle );
 	connect( ptCodes, &QAction::toggled, this, [this]( bool on ) { m_draw->setShowCodes( on ); focusView(); } );
 
 	// --- výstup
