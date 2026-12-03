@@ -3,12 +3,19 @@
 // Vrstva popisků v okně: změřené body (značka + číslo + kód) a vložené texty.
 // Kreslí se ve 2D průchodu (v popředí), poloha se promítá z 3D.
 
+#include <ccGenericGLDisplay.h>
 #include <ccHObject.h>
 
+#include <QFont>
 #include <QHash>
 #include <QString>
 
 #include <vector>
+
+class QOpenGLContext;
+class QOpenGLFramebufferObject;
+class QOpenGLFunctions_2_1;
+class QOpenGLTexture;
 
 class RezLayer : public ccHObject
 {
@@ -54,18 +61,36 @@ private:
 	//! (i jen pohybu kříže) znovu vykreslil do obrázku a nahrál do grafické karty
 	struct TexEntry
 	{
-		class QOpenGLTexture* tex = nullptr;
-		int w = 0;
-		int h = 0;
+		QOpenGLTexture* tex = nullptr;
+		int w = 0;       //!< šířka obrázku (text začíná 1 px od levého kraje)
+		int h = 0;       //!< výška obrázku = QFontMetrics::height
+		int ascent = 0;
 		int descent = 0;
+		int bTop = 0;    //!< QFontMetrics::boundingRect(text).y()
+		int bH = 0;      //!< … .height()
+		int bW = 0;      //!< … .width()
+		int advSp = 0;   //!< horizontalAdvance(text + 2 mezery) – posun kódu za číslem bodu
 		unsigned lastFrame = 0;
 	};
 	QHash<QString, TexEntry> m_texCache;
 	//! velikost písma podle výšky textu v pixelech (klíč = px × 8) → pixelSize, stretch
 	QHash<int, QPair<int, int>> m_fontCache;
 	QString m_baseFontKey;
-	class QOpenGLContext* m_ctx = nullptr;
+	QOpenGLContext* m_ctx = nullptr;
 	unsigned m_frame = 0;
 	qint64 m_texPixels = 0; //!< součet pixelů textur v cache (limit paměti)
+	//! celá vrstva (items) jako obrázek okna – při pouhém pohybu kříže se jen položí hotový
+	QOpenGLFramebufferObject* m_fbo = nullptr;
+	quint64 m_fboSig = 0;
+	bool m_fboFailed = false;
 	void clearTexCache( bool canDelete );
+	TexEntry& texFor( const QString& text, const QFont& f, const ccColor::Rgb& col );
+	void drawItem( QOpenGLFunctions_2_1* gl, const ccGLCameraParameters& cam, const QFont& base, const Item& it );
+	//! text jako displayText CloudCompare (x, y v pixelech okna zdola, zarovnání vlevo dole), z cache
+	void drawTextCC( QOpenGLFunctions_2_1* gl, double cx, double cy, const QString& text, const QFont& f, const ccColor::Rgb& col, int x, int y, float bkAlpha );
+	quint64 signature( const ccGLCameraParameters& cam, const QFont& base ) const;
+
+public:
+	//! vypnout / zapnout ukládání vrstvy do obrázku okna (Shift+F12, pro případ potíží s grafikou)
+	static bool& cacheEnabled();
 };

@@ -6542,7 +6542,19 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 		{
 			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
 			{
-				togglePerfMeasure();
+				if ( static_cast<QKeyEvent*>( event )->modifiers() & Qt::ShiftModifier )
+				{
+					// Shift+F12: vrstvu popisků ukládat do obrázku okna ano / ne (kdyby to grafika nezvládala)
+					RezLayer::cacheEnabled() = !RezLayer::cacheEnabled();
+					m_flash = RezLayer::cacheEnabled() ? QStringLiteral( "Popisky: rychlé kreslení z obrázku okna ZAPNUTO (Shift+F12)" )
+					                                   : QStringLiteral( "Popisky: rychlé kreslení z obrázku okna VYPNUTO (Shift+F12)" );
+					updateStatus();
+					redraw2D();
+				}
+				else
+				{
+					togglePerfMeasure();
+				}
 			}
 		}
 		else if ( k == Qt::Key_F11 && !ctrl )
