@@ -186,6 +186,20 @@ namespace Icons
 				p.drawPolygon( t );
 				p.setBrush( Qt::NoBrush );
 			}
+			else if ( n == "snap" )
+			{
+				// magnet (podkova) a čtvereček uchopení
+				p.setPen( QPen( Ink, 4.0, Qt::SolidLine, Qt::FlatCap ) );
+				p.drawArc( QRectF( 5, 4, 16, 16 ), 0, 180 * 16 );
+				p.drawLine( QPointF( 5, 12 ), QPointF( 5, 19 ) );
+				p.drawLine( QPointF( 21, 12 ), QPointF( 21, 19 ) );
+				p.setPen( QPen( QColor( 220, 60, 60 ), 4.0, Qt::SolidLine, Qt::FlatCap ) );
+				p.drawLine( QPointF( 5, 19 ), QPointF( 5, 23 ) );
+				p.drawLine( QPointF( 21, 19 ), QPointF( 21, 23 ) );
+				p.setPen( QPen( Accent, 1.8 ) );
+				p.setBrush( Qt::NoBrush );
+				p.drawRect( QRectF( 19, 22, 8, 8 ) );
+			}
 			else if ( n == "ortho" )
 			{
 				p.drawLine( QPointF( 6, 4 ), QPointF( 6, 26 ) );

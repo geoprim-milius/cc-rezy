@@ -236,7 +236,14 @@ RezDock::RezDock( ccMainAppInterface* app, QWidget* parent )
 	connect( m_draw, &DrawTool::show3DRequested, this, [this]( double x, double y, double z ) { m_draw->clearPin(); show3DAt( x, y, z, true ); } );
 	connect( m_draw, &DrawTool::sectionDefined, this, &RezDock::createSection );
 	connect( m_draw, &DrawTool::thicknessWheel, this, &RezDock::thicknessStep );
-	connect( m_draw, &DrawTool::drawingChanged, this, &RezDock::refresh3DLines );
+	// 3D náhled a pomocný řez obnovit až po krátké pauze – při kreslení čáry za čarou jen jednou
+	{
+		auto* t = new QTimer( this );
+		t->setSingleShot( true );
+		t->setInterval( 300 );
+		connect( t, &QTimer::timeout, this, &RezDock::refresh3DLines );
+		connect( m_draw, &DrawTool::drawingChanged, t, qOverload<>( &QTimer::start ) );
+	}
 
 	updateLabels();
 }
@@ -803,6 +810,69 @@ void RezDock::buildToolPalette( const std::vector<std::pair<QString, std::vector
 			// vzdálenost rovnoběžky pod Manipulací
 			m_offsetSpin->setFixedWidth( 76 );
 			lay->addWidget( m_offsetSpin, 0, Qt::AlignHCenter );
+		}
+		if ( first )
+		{
+			// přichytávání pod Manipulací: klik = zap / vyp (F3), šipka = na co se chytat (trasování to neomezuje)
+			auto* st = new QLabel( QStringLiteral( "Přichytávání" ) );
+			QFont sf = st->font();
+			sf.setBold( true );
+			sf.setPointSizeF( std::max( 7.0, sf.pointSizeF() - 1.0 ) );
+			st->setFont( sf );
+			st->setAlignment( Qt::AlignHCenter );
+			lay->addSpacing( 6 );
+			lay->addWidget( st );
+			auto* snapBtn = new QToolButton;
+			QAction* snapAct = mkAct( "snap", QStringLiteral( "Přichytávání" ), QStringLiteral( "Přichytávání kurzoru zapnout / vypnout (F3); šipka = na co se chytat. Trasování (F11) se tím neomezuje." ), true );
+			snapAct->setChecked( m_draw->snapOn() );
+			connect( snapAct, &QAction::toggled, this, [this]( bool on ) { if ( on != m_draw->snapOn() ) m_draw->setSnapOn( on ); focusView(); } );
+			connect( m_draw, &DrawTool::snapOnChanged, snapAct, [snapAct]( bool on ) { const QSignalBlocker b( snapAct ); snapAct->setChecked( on ); } );
+			snapBtn->setDefaultAction( snapAct );
+			snapBtn->setAutoRaise( true );
+			snapBtn->setIconSize( QSize( 26, 26 ) );
+			snapBtn->setToolButtonStyle( Qt::ToolButtonIconOnly );
+			snapBtn->setPopupMode( QToolButton::MenuButtonPopup );
+			snapBtn->setToolTip( QStringLiteral( "Přichytávání (F3) – šipka: na co se chytat" ) );
+			auto* menu = new QMenu( snapBtn );
+			const std::vector<std::pair<int, QString>> kinds = {
+				{ DrawTool::SnapEnd, QStringLiteral( "Konce" ) },
+				{ DrawTool::SnapMid, QStringLiteral( "Středy (i oblouků)" ) },
+				{ DrawTool::SnapInt, QStringLiteral( "Průsečíky" ) },
+				{ DrawTool::SnapOnLine, QStringLiteral( "Na čáře" ) },
+				{ DrawTool::SnapPoints, QStringLiteral( "Změřené body" ) },
+				{ DrawTool::SnapDims, QStringLiteral( "Kóty (vynášecí a kótovací čáry)" ) },
+				{ DrawTool::SnapRef, QStringLiteral( "Reference (referenční patro, promítnutý půdorys)" ) },
+				{ DrawTool::SnapGuides, QStringLiteral( "Vodicí čáry" ) },
+				{ DrawTool::SnapRoomLevels, QStringLiteral( "Úrovně podlah a stropů místností" ) },
+			};
+			for ( const auto& kd : kinds )
+			{
+				QAction* a = menu->addAction( kd.second );
+				a->setCheckable( true );
+				a->setChecked( m_draw->snapMask() & kd.first );
+				const int bit = kd.first;
+				connect( a, &QAction::toggled, this, [this, bit]( bool on )
+				{
+					const int m = m_draw->snapMask();
+					m_draw->setSnapMask( on ? ( m | bit ) : ( m & ~bit ) );
+				} );
+			}
+			menu->addSeparator();
+			QAction* allOn = menu->addAction( QStringLiteral( "Zapnout vše" ) );
+			connect( allOn, &QAction::triggered, this, [this, menu]()
+			{
+				m_draw->setSnapMask( DrawTool::SnapAll );
+				for ( QAction* a : menu->actions() )
+				{
+					if ( a->isCheckable() )
+					{
+						const QSignalBlocker b( a );
+						a->setChecked( true );
+					}
+				}
+			} );
+			snapBtn->setMenu( menu );
+			lay->addWidget( snapBtn, 0, Qt::AlignHCenter );
 		}
 		first = false;
 	}

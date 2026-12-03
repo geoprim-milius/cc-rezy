@@ -77,6 +77,7 @@ Dvojklik na kartu pás sbalí / rozbalí.
 | šipka zpět | Zpět | Ctrl+Z | |
 | pravý úhel | Orto | F8 | podle natočení pohledu |
 | zelený kříž | Trasování | F11 | podržte kurzor na konci/středu čáry → bod se „získá“ (zelené +); pomocné čáry vodorovně/svisle od získaných bodů i od posledního bodu, **v prodloužení čáry**, na jejímž konci/středu je získaný bod, a **šikmo přes poslední dva získané body**; uchopí se na ně, na jejich průsečíky i na průsečík s čarou; funguje i s Ortho a s kolmicí (Enter); napsané číslo = vzdálenost od získaného bodu |
+| magnet | Přichytávání | F3 | v levé paletě pod Manipulací: klik = přichytávání kurzoru zap / vyp, šipka = na co se chytat (Konce, Středy, Průsečíky, Na čáře, Změřené body, Kóty, Reference, Vodicí čáry, Úrovně místností); pamatuje se. Trasování (F11) se tím neomezuje – body jde získávat ze všeho |
 | čárkovaná | Zakrytá čára | F5 | |
 | hladina | ZDI / ZDI_SLABE / PREKLADY / OKNA / HRANA_NAD_ŘEZEM / DVERE / KOMUNIKACE (+ vlastní) | F1–F5 | výchozí podle zakládacího seedu pudorys_v7.dgn (hladiny 2 / 6 / 5 / 7 / 4 / 3 / 10); hladiny jde přidávat, mazat a řadit v *Hladiny a barvy…* (F1–F5 = prvních pět); zakrytá čára F6 |
 | otočení | Natočit pohled | | 2 body: směr 1. → 2. bod bude vodorovně doprava |
@@ -217,3 +218,5 @@ a uloží se s projektem CloudCompare (.bin).
 ## Měření plynulosti (F12)
 Od v1.47 se celá vrstva popisků (texty, kóty, čísla / kódy / výšky změřených bodů) pamatuje jako obrázek okna a znovu se kreslí jen při posunu / přiblížení pohledu nebo změně kresby; při pohybu kříže se jen položí hotový obrázek. Každý text se navíc vyrobí jen jednou (paměť textur). V měření: „popisky (texty, kóty)“ = čas na snímek, „popisky – nové vykreslení“ = kolikrát se vrstva kreslila znovu. **Shift+F12** rychlé kreslení popisků vypne / zapne (kdyby s nějakou grafikou popisky zmizely nebo se kreslily špatně).
 V okně kresby **F12** spustí měření (15 s, F12 = ukončit dřív): hýbejte myší tak, jak to seká. Pak se ukáže souhrn – počet pohybů myši a překreslení okna za sekundu a průměrný / nejdelší čas jednotlivých kroků (přichytávání, náhled, stavový řádek, vykreslení okna). Souhrn je i v konzoli CloudCompare a zkopírovaný ve schránce (Ctrl+V).
+
+Od v1.50: seznam čar pro přichytávání se pamatuje mezi pohyby myši (přestaví se jen při změně výkresu nebo pohledu); 3D náhled a pomocný řez se po kreslení obnoví až po krátké pauze (0,3 s), ne po každé čáře.

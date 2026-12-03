@@ -367,7 +367,48 @@ private:
 		bool ref = false; //!< čára referenčního výkresu (jen uchopení)
 		bool arc = false; //!< úsek oblouku
 		bool guide = false; //!< vodicí čára reference (bod na ní jde získat pro trasování)
+		int kind = 0;       //!< pro nastavení přichytávání: SnapKind (čára výkresu, kóta, reference, vodicí, úroveň místnosti)
 	};
+public:
+	//! nastavení přichytávání (bitová maska qRezy/snapMask) – trasování to neomezuje
+	enum SnapBit
+	{
+		SnapEnd = 1,
+		SnapMid = 2,
+		SnapInt = 4,
+		SnapOnLine = 8,
+		SnapPoints = 16,
+		SnapDims = 32,
+		SnapRef = 64,
+		SnapGuides = 128,
+		SnapRoomLevels = 256,
+		SnapAll = 511
+	};
+	void setSnapMask( int mask );
+	int snapMask() const { return m_snapMask; }
+	void setSnapOn( bool on );
+	bool snapOn() const { return m_snapOn; }
+Q_SIGNALS:
+	void snapOnChanged( bool on );
+private:
+	int m_snapMask = SnapAll;
+	bool m_snapOn = true;
+	enum SegKind
+	{
+		SegDrawing = 0,
+		SegDim = 1,
+		SegRef = 2,
+		SegGuide = 3,
+		SegRoomLevel = 4
+	};
+	//! seznam úseček pro přichytávání / trasování se pamatuje mezi pohyby myši (přestaví se při změně výkresu nebo pohledu)
+	mutable std::vector<Segment> m_persSegs;
+	mutable bool m_persValid = false;
+	mutable quint64 m_persKey = 0;
+	unsigned m_drawVersion = 0; //!< zvyšuje se při každém přestavění vrstvy (změna výkresu, pohledu, hladin…)
+	quint64 segKey() const;
+	//! uchopený bod bez omezení nastavením (pro získání bodu při trasování)
+	CCVector2d snapPointMasked( const QPoint& pos, SnapType& type, int mask, bool on ) const;
 
 	struct Action
 	{
@@ -492,6 +533,10 @@ private:
 	};
 	std::vector<VisPoint> visiblePoints() const;
 	std::vector<VisPoint> framePoints( const DrawFrame& f, std::vector<CCVector3d>* local = nullptr ) const;
+	//! viditelné změřené body pro přichytávání – pamatují se mezi pohyby myši
+	mutable std::vector<VisPoint> m_persPts;
+	mutable bool m_persPtsValid = false;
+	mutable quint64 m_persPtsKey = 0;
 	void refreshLayer();
 	void emitSelCategory();
 	ccPolyline* addText( const CCVector2d& P, const QString& text, UndoItem* undo );

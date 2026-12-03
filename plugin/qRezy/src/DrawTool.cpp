@@ -393,6 +393,8 @@ DrawTool::DrawTool( ccMainAppInterface* app, QObject* parent )
 	m_dimTextManual = st.value( QStringLiteral( "qRezy/dimTextManual" ), false ).toBool();
 	m_showHeights = st.value( QStringLiteral( "qRezy/ptHeights" ), true ).toBool();
 	m_heightFmt = st.value( QStringLiteral( "qRezy/ptHeightFmt" ), 0 ).toInt();
+	m_snapMask = st.value( QStringLiteral( "qRezy/snapMask" ), int( SnapAll ) ).toInt() & SnapAll;
+	m_snapOn = st.value( QStringLiteral( "qRezy/snapOn" ), true ).toBool();
 	m_category = Drawing::layerIdAt( 0 );
 }
 
@@ -854,6 +856,17 @@ std::vector<DrawTool::Segment> DrawTool::collectSegments() const
 	{
 		return m_segCache;
 	}
+	// mezi pohyby myši se výkres nemění → seznam z paměti, dokud se nezmění výkres / pohled / reference
+	const quint64 key = segKey();
+	if ( m_persValid && key == m_persKey )
+	{
+		if ( m_segCacheOn )
+		{
+			m_segCache = m_persSegs;
+			m_segCacheValid = true;
+		}
+		return m_persSegs;
+	}
 	PerfScope perf_( "collectSegments" );
 	std::vector<Segment> segs;
 	ccHObject* group = const_cast<DrawTool*>( this )->drawingGroup( false );
@@ -881,7 +894,7 @@ std::vector<DrawTool::Segment> DrawTool::collectSegments() const
 		{
 			const CCVector3* A = poly->getPoint( k );
 			const CCVector3* B = poly->getPoint( k + 1 );
-			segs.push_back( { m_frame.toUV( CCVector3d::fromArray( A->u ) ), m_frame.toUV( CCVector3d::fromArray( B->u ) ), poly, ref, arc } );
+			segs.push_back( { m_frame.toUV( CCVector3d::fromArray( A->u ) ), m_frame.toUV( CCVector3d::fromArray( B->u ) ), poly, ref, arc, false, ref ? SegRef : SegDrawing } );
 		}
 		// délková kóta: vynášecí a kótovací čára jen pro uchopení a trasování (zarážky ne) – navázat se stejným odsazením
 		if ( !ref && isDim( poly ) )
@@ -890,7 +903,7 @@ std::vector<DrawTool::Segment> DrawTool::collectSegments() const
 			const size_t nSeg = g.segs.size() / 2;
 			for ( size_t k = 0; k + 2 < nSeg; ++k ) // poslední 2 úseky = zarážky
 			{
-				segs.push_back( { m_frame.toUV( g.segs[2 * k] ), m_frame.toUV( g.segs[2 * k + 1] ), nullptr, true, false } );
+				segs.push_back( { m_frame.toUV( g.segs[2 * k] ), m_frame.toUV( g.segs[2 * k + 1] ), nullptr, true, false, false, SegDim } );
 			}
 		}
 	}
@@ -899,27 +912,67 @@ std::vector<DrawTool::Segment> DrawTool::collectSegments() const
 	{
 		for ( const ViewRefSeg& s : m_viewRef )
 		{
-			segs.push_back( { s.a, s.b, nullptr, true, false } );
+			segs.push_back( { s.a, s.b, nullptr, true, false, false, SegRef } );
 		}
 		for ( const CCVector2d& g : m_viewRefGuideU )
 		{
-			segs.push_back( { g, CCVector2d( g.x, m_viewRefGuideTop ), nullptr, true, false, true } );
+			segs.push_back( { g, CCVector2d( g.x, m_viewRefGuideTop ), nullptr, true, false, true, SegGuide } );
 		}
 		for ( const ViewRef2Seg& s : m_viewRef2 )
 		{
-			segs.push_back( { s.a, s.b, nullptr, true, false } );
+			segs.push_back( { s.a, s.b, nullptr, true, false, false, s.cat == -1 ? SegRoomLevel : SegRef } );
 		}
 		for ( const HGuide& h : m_viewRefHGuides )
 		{
-			segs.push_back( { CCVector2d( h.u0, h.v ), CCVector2d( h.u1, h.v ), nullptr, true, false, true } );
+			segs.push_back( { CCVector2d( h.u0, h.v ), CCVector2d( h.u1, h.v ), nullptr, true, false, true, SegGuide } );
 		}
 	}
+	m_persSegs = segs;
+	m_persKey = key;
+	m_persValid = true;
 	if ( m_segCacheOn )
 	{
 		m_segCache = segs;
 		m_segCacheValid = true;
 	}
 	return segs;
+}
+
+quint64 DrawTool::segKey() const
+{
+	// otisk všeho, na čem seznam úseček závisí (výkres = m_drawVersion, pohled, reference, vodicí čáry)
+	quint64 h = 1469598103934665603ULL;
+	auto mix = [&h]( const void* p, size_t n )
+	{
+		const unsigned char* b = static_cast<const unsigned char*>( p );
+		for ( size_t i = 0; i < n; ++i )
+		{
+			h ^= b[i];
+			h *= 1099511628211ULL;
+		}
+	};
+	mix( &m_drawVersion, sizeof( m_drawVersion ) );
+	mix( &m_frame.viewId, sizeof( m_frame.viewId ) );
+	const int pl = m_frame.plan ? 1 : 0;
+	mix( &pl, sizeof( pl ) );
+	mix( m_frame.O.u, 3 * sizeof( double ) );
+	mix( m_frame.U.u, 3 * sizeof( double ) );
+	mix( m_frame.V.u, 3 * sizeof( double ) );
+	const int rs = m_refSnap ? 1 : 0;
+	mix( &rs, sizeof( rs ) );
+	mix( &m_refView, sizeof( m_refView ) );
+	const size_t n1 = m_viewRef.size(), n2 = m_viewRef2.size(), n3 = m_viewRefGuideU.size(), n4 = m_viewRefHGuides.size();
+	mix( &n1, sizeof( n1 ) );
+	mix( &n2, sizeof( n2 ) );
+	mix( &n3, sizeof( n3 ) );
+	mix( &n4, sizeof( n4 ) );
+	mix( &m_viewRefGuideTop, sizeof( m_viewRefGuideTop ) );
+	ccHObject* group = const_cast<DrawTool*>( this )->drawingGroup( false );
+	const unsigned nc = group ? group->getChildrenNumber() : 0u;
+	mix( &nc, sizeof( nc ) );
+	const void* gp = group;
+	mix( &gp, sizeof( gp ) );
+	return h;
 }
 
 bool DrawTool::lineExists( ccPolyline* poly ) const
@@ -1135,6 +1188,11 @@ std::vector<ccPolyline*> DrawTool::pickAll( const QPoint& pos ) const
 
 CCVector2d DrawTool::snapPoint( const QPoint& pos, SnapType& type ) const
 {
+	return snapPointMasked( pos, type, m_snapMask, m_snapOn );
+}
+
+CCVector2d DrawTool::snapPointMasked( const QPoint& pos, SnapType& type, int mask, bool on ) const
+{
 	type = SnapType::None;
 	CCVector2d P;
 	if ( !screenToLocal( pos, P ) )
@@ -1142,8 +1200,26 @@ CCVector2d DrawTool::snapPoint( const QPoint& pos, SnapType& type ) const
 		return P;
 	}
 
+	if ( !on )
+	{
+		return P; // přichytávání vypnuté (F3) – trasování a Ortho platí dál
+	}
 	const double tol = SnapPixels * pixelSize();
-	const std::vector<Segment> segs = collectSegments();
+	// nastavení přichytávání: které čáry (kóty, reference, vodicí, úrovně místností) se berou
+	std::vector<Segment> segs;
+	{
+		const std::vector<Segment>& all = collectSegments();
+		segs.reserve( all.size() );
+		for ( const Segment& s : all )
+		{
+			const bool ok = s.kind == SegDrawing || ( s.kind == SegDim && ( mask & SnapDims ) ) || ( s.kind == SegRef && ( mask & SnapRef ) )
+			                || ( s.kind == SegGuide && ( mask & SnapGuides ) ) || ( s.kind == SegRoomLevel && ( mask & SnapRoomLevels ) );
+			if ( ok )
+			{
+				segs.push_back( s );
+			}
+		}
+	}
 
 	std::vector<CCVector2d> ends;
 	std::vector<CCVector2d> arcCenters; //!< středy oblouků a středy oblouků po délce
@@ -1177,9 +1253,24 @@ CCVector2d DrawTool::snapPoint( const QPoint& pos, SnapType& type ) const
 	}
 	ends.insert( ends.end(), m_chain.begin(), m_chain.end() );
 	ends.insert( ends.end(), m_arcPts.begin(), m_arcPts.end() );
-	for ( const VisPoint& vp : visiblePoints() )
+	if ( !( mask & SnapEnd ) )
 	{
-		ends.push_back( vp.uv );
+		ends.clear();
+	}
+	if ( mask & SnapPoints )
+	{
+		// změřené body: z paměti, dokud se nezmění pohled / body
+		const quint64 pk = segKey() ^ ( m_showPoints ? 0x5bd1e995ULL : 0ULL );
+		if ( !m_persPtsValid || pk != m_persPtsKey )
+		{
+			m_persPts = visiblePoints();
+			m_persPtsKey = pk;
+			m_persPtsValid = true;
+		}
+		for ( const VisPoint& vp : m_persPts )
+		{
+			ends.push_back( vp.uv );
+		}
 	}
 
 	double best = tol;
@@ -1211,7 +1302,7 @@ CCVector2d DrawTool::snapPoint( const QPoint& pos, SnapType& type ) const
 	}
 
 	// 2) průsečíky
-	for ( size_t i = 0; i < nearSegs.size(); ++i )
+	for ( size_t i = 0; ( mask & SnapInt ) && i < nearSegs.size(); ++i )
 	{
 		for ( size_t j = i + 1; j < nearSegs.size(); ++j )
 		{
@@ -1234,6 +1325,10 @@ CCVector2d DrawTool::snapPoint( const QPoint& pos, SnapType& type ) const
 	}
 
 	// 3) středy (oblouk: střed kružnice a střed oblouku)
+	if ( !( mask & SnapMid ) )
+	{
+		arcCenters.clear();
+	}
 	for ( const CCVector2d& M : arcCenters )
 	{
 		const double d = dist( M, P );
@@ -1246,7 +1341,7 @@ CCVector2d DrawTool::snapPoint( const QPoint& pos, SnapType& type ) const
 	}
 	for ( const Segment* s : nearSegs )
 	{
-		if ( s->arc )
+		if ( s->arc || !( mask & SnapMid ) )
 		{
 			continue;
 		}
@@ -1268,6 +1363,10 @@ CCVector2d DrawTool::snapPoint( const QPoint& pos, SnapType& type ) const
 	best = tol;
 	for ( const Segment* s : nearSegs )
 	{
+		if ( !( mask & SnapOnLine ) )
+		{
+			break;
+		}
 		const CCVector2d C = closestOnSegment( s->a, s->b, P );
 		const double d = dist( C, P );
 		if ( d < best )
@@ -6294,9 +6393,16 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 		}
 		// kandidát na získání bodu (stojí-li kurzor na konci/středu/průsečíku)
 		// … nebo kdekoli na vodicí čáře reference (malý pohyb po ní čekání nezruší)
-		const bool onG = ( st == SnapType::OnLine && onGuide( m_cursor ) );
-		const bool candOk = m_perpRefValid || st == SnapType::End || st == SnapType::Mid || st == SnapType::Intersection || onG;
-		m_lastCand = m_perpRefValid ? m_perpRef : m_cursor;
+		// trasování nezávisí na nastavení přichytávání: kandidáta na získání bodu hledat ve všem
+		SnapType tst = st;
+		CCVector2d tP = m_cursor;
+		if ( m_trackingOn && ( !m_snapOn || m_snapMask != SnapAll ) && !m_perpRefValid )
+		{
+			tP = snapPointMasked( e->pos(), tst, SnapAll, true );
+		}
+		const bool onG = ( tst == SnapType::OnLine && onGuide( tP ) );
+		const bool candOk = m_perpRefValid || tst == SnapType::End || tst == SnapType::Mid || tst == SnapType::Intersection || onG;
+		m_lastCand = m_perpRefValid ? m_perpRef : tP;
 		const double candTol = onG ? 3.0 * pixelSize() : 1e-9;
 		if ( m_trackingOn && candOk )
 		{
@@ -6629,6 +6735,13 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 		{
 			if ( event->type() == QEvent::KeyPress )
 				setMode( Mode::Door );
+		}
+		else if ( k == Qt::Key_F3 && !ctrl )
+		{
+			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
+			{
+				setSnapOn( !m_snapOn ); // F3 = přichytávání zap / vyp
+			}
 		}
 		else if ( plain && k == Qt::Key_B )
 		{
@@ -8068,6 +8181,7 @@ void DrawTool::setViewRefOptions( double shiftM, bool color, int guideMode )
 
 void DrawTool::rebuildViewRef()
 {
+	++m_drawVersion;
 	PerfScope perf_( "rebuildViewRef" );
 	m_viewRef.clear();
 	m_viewRefGuideU.clear();
@@ -8895,6 +9009,7 @@ void DrawTool::emitSelCategory()
 
 void DrawTool::refreshLayer()
 {
+	++m_drawVersion; // přichytávání: seznam úseček a bodů znovu
 	PerfScope perf_( "refreshLayer" );
 	if ( !m_layer )
 	{
@@ -10132,4 +10247,23 @@ void DrawTool::togglePerfMeasure()
 	m_flash = QStringLiteral( "Měření plynulosti hotovo – výsledek je v konzoli a ve schránce (Ctrl+V)" );
 	updateStatus();
 	QMessageBox::information( nullptr, QStringLiteral( "Řezy – měření plynulosti" ), report + QStringLiteral( "\n\nVýsledek je zkopírovaný ve schránce." ) );
+}
+
+void DrawTool::setSnapMask( int mask )
+{
+	m_snapMask = mask & SnapAll;
+	QSettings().setValue( QStringLiteral( "qRezy/snapMask" ), m_snapMask );
+	updateTip();
+	redrawOverlay();
+}
+
+void DrawTool::setSnapOn( bool on )
+{
+	m_snapOn = on;
+	QSettings().setValue( QStringLiteral( "qRezy/snapOn" ), on );
+	m_flash = on ? QStringLiteral( "Přichytávání ZAPNUTO (F3)" ) : QStringLiteral( "Přichytávání VYPNUTO (F3) – trasování a Ortho platí dál" );
+	updateStatus();
+	updateTip();
+	redrawOverlay();
+	Q_EMIT snapOnChanged( on );
 }
