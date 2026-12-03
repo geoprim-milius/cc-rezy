@@ -358,11 +358,12 @@ namespace Icons
 				p.drawPie( QRectF( 5, 5, 22, 22 ), 90 * 16, 180 * 16 );
 				p.setBrush( Qt::NoBrush );
 			}
-			else if ( n == "bgdark" || n == "bglight" )
+			else if ( n == "bgdark" || n == "bglight" || n == "bggray" )
 			{
 				const bool dk = n == "bgdark";
+				const bool gr = n == "bggray";
 				p.setPen( QPen( Ink, 1.6 ) );
-				p.setBrush( dk ? QColor( 25, 30, 38 ) : QColor( 245, 245, 245 ) );
+				p.setBrush( dk ? QColor( 25, 30, 38 ) : gr ? QColor( 190, 190, 190 ) : QColor( 245, 245, 245 ) );
 				p.drawRect( QRectF( 3.5, 6.5, 25, 19 ) );
 				p.setPen( Qt::NoPen );
 				p.setBrush( dk ? QColor( 230, 230, 230 ) : QColor( 40, 40, 40 ) );

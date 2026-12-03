@@ -904,10 +904,14 @@ void RezDock::setTheme( const QString& theme )
 	const bool wasDark = !Theme::current().isEmpty();
 	Theme::apply( theme );
 	const bool dark = !theme.isEmpty();
-	if ( dark != wasDark || dark )
+	if ( Theme::backgroundMode() == Theme::BgGray )
 	{
-		// s tmavým vzhledem tmavé pozadí kresby (lze přepnout na světlé)
-		Theme::applyBackground( dark ? ( wasDark ? Theme::darkBackground() : true ) : false, m_app );
+		Theme::applyBackground( Theme::BgGray, m_app ); // šedé pozadí zůstává při každém vzhledu
+	}
+	else if ( dark != wasDark || dark )
+	{
+		// s tmavým vzhledem tmavé pozadí kresby (lze přepnout na světlé / šedé)
+		Theme::applyBackground( dark ? ( wasDark ? Theme::backgroundMode() : int( Theme::BgDark ) ) : int( Theme::BgLight ), m_app );
 	}
 	if ( m_status )
 	{
@@ -915,13 +919,22 @@ void RezDock::setTheme( const QString& theme )
 	}
 	refreshIcons();
 	QTimer::singleShot( 0, this, [this]() { fitPanelWidth(); } );
-	if ( m_bgDarkAct )
+	syncBgActs();
+}
+
+void RezDock::syncBgActs()
+{
+	if ( !m_bgDarkAct )
 	{
-		const QSignalBlocker b1( m_bgDarkAct );
-		const QSignalBlocker b2( m_bgLightAct );
-		m_bgDarkAct->setChecked( Theme::darkBackground() );
-		m_bgLightAct->setChecked( !Theme::darkBackground() );
+		return;
 	}
+	const int mode = Theme::backgroundMode();
+	const QSignalBlocker b1( m_bgDarkAct );
+	const QSignalBlocker b2( m_bgLightAct );
+	const QSignalBlocker b3( m_bgGrayAct );
+	m_bgDarkAct->setChecked( mode == Theme::BgDark );
+	m_bgLightAct->setChecked( mode == Theme::BgLight );
+	m_bgGrayAct->setChecked( mode == Theme::BgGray );
 }
 
 void RezDock::setWorkMode( bool on )
@@ -1516,12 +1529,28 @@ void RezDock::buildToolbar()
 	auto* bgGroup = new QActionGroup( this );
 	m_bgDarkAct = mkAct( "bgdark", QStringLiteral( "Tmavé" ), QStringLiteral( "Tmavé pozadí okna s mračnem" ), true );
 	m_bgLightAct = mkAct( "bglight", QStringLiteral( "Světlé" ), QStringLiteral( "Světlé pozadí okna s mračnem (když mračno na tmavém není dobře vidět)" ), true );
+	m_bgGrayAct = mkAct( "bggray", QStringLiteral( "Šedé" ), QStringLiteral( "Šedé pozadí okna s mračnem – nesvítí jako světlé, tmavé mračno je vidět; odstín posuvníkem vedle" ), true );
 	bgGroup->addAction( m_bgDarkAct );
 	bgGroup->addAction( m_bgLightAct );
-	m_bgDarkAct->setChecked( Theme::darkBackground() );
-	m_bgLightAct->setChecked( !Theme::darkBackground() );
-	connect( m_bgDarkAct, &QAction::triggered, this, [this]() { Theme::applyBackground( true, m_app ); m_draw->refreshDisplay(); } );
-	connect( m_bgLightAct, &QAction::triggered, this, [this]() { Theme::applyBackground( false, m_app ); m_draw->refreshDisplay(); } );
+	bgGroup->addAction( m_bgGrayAct );
+	connect( m_bgDarkAct, &QAction::triggered, this, [this]() { Theme::applyBackground( Theme::BgDark, m_app ); m_draw->refreshDisplay(); } );
+	connect( m_bgLightAct, &QAction::triggered, this, [this]() { Theme::applyBackground( Theme::BgLight, m_app ); m_draw->refreshDisplay(); } );
+	connect( m_bgGrayAct, &QAction::triggered, this, [this]() { Theme::applyBackground( Theme::BgGray, m_app ); m_draw->refreshDisplay(); } );
+	m_bgGraySlider = new QSlider( Qt::Horizontal );
+	m_bgGraySlider->setRange( 60, 245 );
+	m_bgGraySlider->setValue( Theme::grayLevel() );
+	m_bgGraySlider->setTracking( false ); // překreslit až po puštění (velká mračna)
+	m_bgGraySlider->setFixedWidth( 90 );
+	m_bgGraySlider->setFocusPolicy( Qt::NoFocus );
+	m_bgGraySlider->setToolTip( QStringLiteral( "Odstín šedého pozadí (vlevo tmavší, vpravo světlejší; výchozí 190)" ) );
+	connect( m_bgGraySlider, &QSlider::valueChanged, this, [this]( int v )
+	{
+		Theme::setGrayLevel( v );
+		Theme::applyBackground( Theme::BgGray, m_app );
+		syncBgActs();
+		m_draw->refreshDisplay();
+	} );
+	syncBgActs();
 	m_workAct = mkAct( "workmode", QStringLiteral( "Pracovní\nrežim" ), QStringLiteral( "Schovat lišty a panely CloudCompare (DB Tree, vlastnosti, konzole); znovu kliknout = vrátit" ), true );
 	connect( m_workAct, &QAction::toggled, this, &RezDock::setWorkMode );
 	QAction* panelA = mkAct( "draw", QStringLiteral( "Panel Řezy" ), QStringLiteral( "Zobrazit panel Řezy (pohled, výška a tloušťka řezu)" ) );
@@ -1687,7 +1716,10 @@ void RezDock::buildToolbar()
 		RibbonColumn v2 = vg.column();
 		v2.addSmall( m_bgDarkAct );
 		v2.addSmall( m_bgLightAct );
-		v2.addSmall( panelA );
+		v2.addSmall( m_bgGrayAct );
+		RibbonColumn v3 = vg.column();
+		v3.widget( m_bgGraySlider, QStringLiteral( "šedá" ) );
+		v3.addSmall( panelA );
 		vg.addBig( m_workAct );
 	}
 	const int pOut = r->addPage( QStringLiteral( "Výstup" ) );

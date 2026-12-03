@@ -257,6 +257,9 @@ private:
 	std::vector<std::pair<QAction*, QString>> m_iconActs;
 	QAction* m_bgDarkAct = nullptr;
 	QAction* m_bgLightAct = nullptr;
+	QAction* m_bgGrayAct = nullptr;
+	class QSlider* m_bgGraySlider = nullptr;
+	void syncBgActs();
 	QAction* m_workAct = nullptr;
 	QByteArray m_savedLayout;
 

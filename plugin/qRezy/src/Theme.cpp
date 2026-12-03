@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "Theme.h"
 
 #include "ccGuiParameters.h"
@@ -84,9 +85,25 @@ namespace Theme
 		return QSettings().value( QStringLiteral( "qRezy/theme" ) ).toString();
 	}
 
+	int backgroundMode()
+	{
+		const int m = QSettings().value( QStringLiteral( "qRezy/bgMode" ), int( BgGray ) ).toInt();
+		return ( m < BgDark || m > BgGray ) ? int( BgGray ) : m;
+	}
+
 	bool darkBackground()
 	{
-		return QSettings().value( QStringLiteral( "qRezy/darkBackground" ), !current().isEmpty() ).toBool();
+		return backgroundMode() == BgDark;
+	}
+
+	int grayLevel()
+	{
+		return std::max( 60, std::min( 245, QSettings().value( QStringLiteral( "qRezy/bgGray" ), 190 ).toInt() ) );
+	}
+
+	void setGrayLevel( int v )
+	{
+		QSettings().setValue( QStringLiteral( "qRezy/bgGray" ), std::max( 60, std::min( 245, v ) ) );
 	}
 
 	void apply( const QString& theme )
@@ -115,15 +132,26 @@ namespace Theme
 		qApp->setStyleSheet( qss );
 	}
 
-	void applyBackground( bool dark, ccMainAppInterface* app )
+	void applyBackground( int mode, ccMainAppInterface* app )
 	{
-		QSettings().setValue( QStringLiteral( "qRezy/darkBackground" ), dark );
+		if ( mode < BgDark || mode > BgGray )
+		{
+			mode = BgGray;
+		}
+		QSettings().setValue( QStringLiteral( "qRezy/bgMode" ), mode );
 		ccGui::ParamStruct p = ccGui::Parameters();
 		p.drawBackgroundGradient = false;
-		if ( dark )
+		if ( mode == BgDark )
 		{
 			p.backgroundCol = darkColor( current() );
 			p.textDefaultCol = ccColor::Rgba( 255, 255, 255, 255 );
+		}
+		else if ( mode == BgGray )
+		{
+			const unsigned char g = static_cast<unsigned char>( grayLevel() );
+			p.backgroundCol = ccColor::Rgbub( g, g, g );
+			// text podle jasu (tmavší šedá → bílý)
+			p.textDefaultCol = g > 140 ? ccColor::Rgba( 20, 20, 20, 255 ) : ccColor::Rgba( 255, 255, 255, 255 );
 		}
 		else
 		{

@@ -44,9 +44,9 @@ void qRezy::showDock()
 	{
 		// vzhled (qRezy/theme) – stylesheet celé aplikace + pás karet
 		Theme::apply( Theme::current() );
-		if ( !Theme::current().isEmpty() && !QSettings().contains( QStringLiteral( "qRezy/darkBackground" ) ) )
+		if ( !QSettings().contains( QStringLiteral( "qRezy/bgMode" ) ) )
 		{
-			Theme::applyBackground( true, m_app );
+			Theme::applyBackground( Theme::BgGray, m_app ); // výchozí pozadí: lehká šedá (nesvítí jako bílé)
 		}
 		m_dock = new RezDock( m_app, m_app->getMainWindow() );
 		m_app->getMainWindow()->addDockWidget( Qt::RightDockWidgetArea, m_dock );
