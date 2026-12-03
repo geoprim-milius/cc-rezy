@@ -4481,11 +4481,6 @@ void RezDock::writeAuxHeight( const QString& text, int kind, double atX, double 
 		return;
 	}
 	d.normalize();
-	// čitelně: zleva doprava (nebo zdola nahoru)
-	if ( d.x < -1e-9 || ( std::abs( d.x ) <= 1e-9 && d.y < 0 ) )
-	{
-		d = d * -1.0;
-	}
 	if ( !isPlanView( m_activeView ) )
 	{
 		activateView( m_lastPlan );
@@ -4498,14 +4493,28 @@ void RezDock::writeAuxHeight( const QString& text, int kind, double atX, double 
 	const double sc = c->getGlobalScale();
 	const double h = st.value( QStringLiteral( "qRezy/userTextHeight" ), 0.125 ).toDouble();
 	const double w = 0.8 * h * text.size();
-	const CCVector2d perp( -d.y, d.x );
 	// text nad místem, kde se odečítala výška (bod na čáře řezu); jinak uprostřed čáry
 	const CCVector2d M = std::isfinite( atX ) && std::isfinite( atY ) ? CCVector2d( atX, atY ) : ( m_auxPA + m_auxPB ) / 2.0;
 	const bool rot90 = st.value( QStringLiteral( "qRezy/auxWriteRot90" ), false ).toBool();
+	// směr textu: podél čáry, nebo kolmo na ni; čitelně NA OBRAZOVCE podle natočení půdorysu
+	// (zleva doprava, svislý zdola nahoru) – jinak byl v natočeném půdorysu někdy vzhůru nohama
+	CCVector2d t = rot90 ? CCVector2d( -d.y, d.x ) : d;
+	{
+		const double va = m_draw->viewAngle();
+		const CCVector2d scrRight( std::cos( va ), std::sin( va ) );
+		const CCVector2d scrUp( -std::sin( va ), std::cos( va ) );
+		const double sx = t.dot( scrRight );
+		const double sy = t.dot( scrUp );
+		if ( std::abs( sx ) < 0.02 ? sy < 0.0 : sx < 0.0 )
+		{
+			t = t * -1.0;
+		}
+	}
+	const CCVector2d up( -t.y, t.x );
 	// podél čáry: střed textu nad místem; otočený o 90°: text začíná kousek od čáry a jde kolmo od ní, vystředěný na místo
-	const CCVector2d P = rot90 ? M + perp * ( 0.05 * sc ) + d * ( h / 2.0 * sc )
-	                           : M - d * ( w / 2.0 * sc ) + perp * ( 0.05 * sc );
-	const double ang = std::atan2( d.y, d.x ) + ( rot90 ? 1.5707963267948966 : 0.0 );
+	const CCVector2d P = rot90 ? M + t * ( 0.05 * sc ) - up * ( h / 2.0 * sc )
+	                           : M - t * ( w / 2.0 * sc ) + up * ( 0.05 * sc );
+	const double ang = std::atan2( t.y, t.x );
 	static const char* keys[] = { "qRezy/hLevelWin", "qRezy/hLevelLin", "qRezy/hLevelH", "qRezy/hLevelCeil", "qRezy/hLevelFloor", "qRezy/hLevelBeam" };
 	static const int defs[] = { 16, 9, 16, 9, 9, 5 }; // KOTY / VYSKY podle zakládacího seedu, trám PREKLADY
 	const int k = std::max( 0, std::min( 5, kind ) );

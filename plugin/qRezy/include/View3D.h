@@ -224,6 +224,9 @@ private:
 	void updateFloor();
 	class QToolButton* m_floorBtn = nullptr;
 	class QToolButton* m_rotBtn = nullptr; //!< pomocný řez: Text 90° (klávesa B)
+	class QCheckBox* m_editChk = nullptr;   //!< pomocný řez: před zápisem okno s úpravou textu
+	class QWidget* m_depthBtns = nullptr;   //!< pomocný řez: −/+ tloušťky (hloubky) řezu
+	void stepAuxDepth( int dir );
 	QWidget* m_modeCol = nullptr; //!< sloupec režimů zápisu (pomocný řez)
 	bool m_floorPick = false;
 	bool m_hasFloor = false;

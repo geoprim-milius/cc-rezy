@@ -29,6 +29,8 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -299,6 +301,25 @@ View3D::View3D( ccMainAppInterface* app, QWidget* parent, bool auxOnly )
 			applyClip();
 		};
 	}
+	{
+		// pomocný řez: tloušťka (hloubka) řezu po krocích – posuvník přes celé mračno je na centimetry hrubý
+		m_depthBtns = new QWidget;
+		auto* dl = new QHBoxLayout( m_depthBtns );
+		dl->setContentsMargins( 0, 0, 0, 0 );
+		dl->setSpacing( 1 );
+		for ( int dir : { -1, 1 } )
+		{
+			auto* b = new QToolButton;
+			b->setText( dir < 0 ? QString( QChar( 0x2212 ) ) : QStringLiteral( "+" ) );
+			b->setToolTip( QStringLiteral( "Tloušťka pomocného řezu (do hloubky, souměrně k čáře řezu): krok 5 cm do 0,5 m, nad 10 cm; 1 cm až 5 m" ) );
+			b->setFocusPolicy( Qt::NoFocus );
+			b->setAutoRepeat( true );
+			connect( b, &QToolButton::clicked, this, [this, dir]() { stepAuxDepth( dir ); } );
+			dl->addWidget( b );
+		}
+		m_depthBtns->setVisible( false );
+		grid->addWidget( m_depthBtns, 1, 3 );
+	}
 	grid->setColumnStretch( 1, 1 );
 	auto* side = new QVBoxLayout;
 	m_showLines = new QCheckBox( QStringLiteral( "čáry" ) );
@@ -472,8 +493,14 @@ View3D::View3D( ccMainAppInterface* app, QWidget* parent, bool auxOnly )
 		rot->setToolTip( QStringLiteral( "Klávesa B. Zapnuto = text do půdorysu otočený o 90° (kolmo na čáru řezu), vypnuto = text podél čáry" ) );
 		rot->setChecked( QSettings().value( QStringLiteral( "qRezy/auxWriteRot90" ), false ).toBool() );
 		connect( rot, &QToolButton::toggled, this, []( bool on ) { QSettings().setValue( QStringLiteral( "qRezy/auxWriteRot90" ), on ); } );
+		m_editChk = new QCheckBox( QStringLiteral( "editace" ) );
+		m_editChk->setToolTip( QStringLiteral( "Před zápisem do půdorysu ukázat okno s naměřeným textem k úpravě; Enter = zapsat, Esc = nezapsat (měření zůstane)" ) );
+		m_editChk->setChecked( QSettings().value( QStringLiteral( "qRezy/auxWriteEdit" ), false ).toBool() );
+		m_editChk->setFocusPolicy( Qt::NoFocus );
+		connect( m_editChk, &QCheckBox::toggled, this, []( bool on ) { QSettings().setValue( QStringLiteral( "qRezy/auxWriteEdit" ), on ); } );
 		wl->addWidget( rot );
 		wl->addWidget( manual );
+		wl->addWidget( m_editChk );
 		auto* wb = new QPushButton( QStringLiteral( "Zapsat (Enter)" ) );
 		wb->setToolTip( QStringLiteral( "Svislou vzdálenost posledního měření (2 body) zaokrouhlit na cm a vložit v mm jako text doprostřed čáry pomocného řezu v půdorysu" ) );
 		wl->addWidget( wb );
@@ -918,6 +945,32 @@ void View3D::buildLines()
 	winRedraw();
 }
 
+void View3D::stepAuxDepth( int dir )
+{
+	if ( !m_aux )
+	{
+		return;
+	}
+	// tloušťka v metrech, souměrně k čáře řezu; krok 5 cm do 0,5 m, nad 10 cm
+	const double cur = std::abs( m_rs[1]->v0() ) + std::abs( m_rs[1]->v1() );
+	double t = cur;
+	if ( dir > 0 )
+	{
+		const double step = cur < 0.5 - 1e-6 ? 0.05 : 0.1;
+		t = std::floor( cur / step + 1e-6 ) * step + step;
+	}
+	else
+	{
+		const double step = cur <= 0.5 + 1e-6 ? 0.05 : 0.1;
+		t = std::ceil( cur / step - 1e-6 ) * step - step;
+	}
+	t = std::max( 0.01, std::min( 5.0, t ) );
+	m_rs[1]->setValues( -t / 2.0, t / 2.0 );
+	updateValueLabels();
+	applyClip();
+	m_info->setText( QStringLiteral( "<b>Tloušťka pomocného řezu %1 m</b>" ).arg( QString::number( t, 'f', 2 ).replace( '.', ',' ) ) );
+}
+
 void View3D::applyClip()
 {
 	if ( !m_win || !m_hasFocus )
@@ -1304,6 +1357,10 @@ void View3D::auxSection( const CCVector3d& A, const CCVector3d& B, const CCVecto
 	m_parapetMM = -1;
 	clearMeasure();
 	m_backBtn->setVisible( !m_auxOnly );
+	if ( m_depthBtns )
+	{
+		m_depthBtns->setVisible( true );
+	}
 	setWindowTitle( QStringLiteral( "Řezy – pomocný řez (měření)" ) );
 	m_info->setText( QStringLiteral( "<b>Pomocný řez</b> – klikněte 2 body = vzdálenost a převýšení; u kurzoru výška nad ±0,000 a v Bpv. "
 	                                 "Pravé tažení = posun, pravý klik = zrušit měření, kolečko = zoom." ) );
@@ -1327,6 +1384,10 @@ void View3D::leaveAux( bool refocus )
 	updateCross( QPoint(), false );
 	clearMeasure();
 	m_backBtn->setVisible( false );
+	if ( m_depthBtns )
+	{
+		m_depthBtns->setVisible( false );
+	}
 	setWindowTitle( QStringLiteral( "Řezy – 3D náhled" ) );
 	if ( m_writeRow )
 	{
@@ -1704,7 +1765,7 @@ bool View3D::eventFilter( QObject* obj, QEvent* event )
 		QWidget* fw = QApplication::focusWidget();
 		const bool keyV = k->key() == Qt::Key_V;
 		const bool keyB = k->key() == Qt::Key_B && m_rotBtn;
-		if ( ( keyV || keyB ) && !( k->modifiers() & ( Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier ) ) && isVisible() && ( ( fw && ( fw == this || isAncestorOf( fw ) ) ) || ( isFloating() && QApplication::activeWindow() == this ) || rect().contains( mapFromGlobal( QCursor::pos() ) ) ) )
+		if ( ( keyV || keyB ) && !QApplication::activeModalWidget() && !( k->modifiers() & ( Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier ) ) && isVisible() && ( ( fw && ( fw == this || isAncestorOf( fw ) ) ) || ( isFloating() && QApplication::activeWindow() == this ) || rect().contains( mapFromGlobal( QCursor::pos() ) ) ) )
 		{
 			if ( event->type() == QEvent::ShortcutOverride )
 			{
@@ -1961,6 +2022,18 @@ void View3D::writeMeasured()
 	else
 	{
 		txt = QString::number( mm( P[0], P[1] ) );
+	}
+	if ( m_editChk && m_editChk->isChecked() )
+	{
+		// editace: naměřený text upravit, Enter = zapsat; Esc = nezapsat, měření zůstane
+		bool ok = false;
+		const QString e = QInputDialog::getText( this, QStringLiteral( "Zapsat do půdorysu" ), QStringLiteral( "Naměřeno – upravte a Enter = zapsat:" ), QLineEdit::Normal, txt, &ok ).trimmed();
+		if ( !ok || e.isEmpty() )
+		{
+			m_info->setText( QStringLiteral( "<b>Nezapsáno</b> – měření zůstává, Enter = znovu." ) );
+			return;
+		}
+		txt = e;
 	}
 	{
 		const double z0 = m_clone ? m_clone->toGlobal3d( P[0] ).z : P[0].z;
