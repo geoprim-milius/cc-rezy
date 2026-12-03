@@ -41,7 +41,7 @@ Dvojklik na kartu pás sbalí / rozbalí.
 - **Řezy a pohledy → Zobrazení → Vzhled**: *Světlý (původní)*, *AutoCAD tmavý*, *Geoprim* – přebarví celý CloudCompare.
 - **Řezy a pohledy → Zobrazení → Pozadí kresby**: *Tmavé / Světlé / Šedé* – výchozí je **Šedé** (RGB 190, nesvítí jako světlé a tmavé mračno je na něm vidět); odstín šedé nastaví posuvník *šedá* (vlevo tmavší, vpravo světlejší, použije se po puštění). Šedé zůstává i při změně vzhledu.
 - **Řezy a pohledy → Zobrazení → Zakryté čáry**: *jemné / střední / hrubé čárky* – délka čárek zakrytých čar na obrazovce (výchozí jemné; dřív bylo hrubé). Do DGN se nepřenáší, tam platí styl čáry z hladiny.
-- **Řezy a pohledy → Zobrazení → Pracovní režim**: schová lišty a panely CloudCompare (DB Tree, vlastnosti, konzole); znovu kliknout = vrátit. Pamatuje si to i po dalším spuštění.
+- **Řezy a pohledy → Zobrazení → Pracovní režim**: schová lišty a panely CloudCompare (DB Tree, vlastnosti, konzole); znovu kliknout = vrátit. Pamatuje si to i po dalším spuštění; při zavření CloudCompare se rozložení vrátí, aby se po novém spuštění (před spuštěním Řezů) lišty a panely neztratily. Když po vypnutí není vidět žádná lišta, ukážou se všechny lišty i panely. Záchrana ručně: pravým tlačítkem na titulek panelu (např. Console) → zaškrtnout DB Tree, Properties, lišty.
 - **Řezy a pohledy / Patra → Přejmenovat**: přejmenuje aktivní patro (i v názvu souboru) nebo řez/pohled.
 - **Patra → ±0 z mračna**: odhad výšky podlahy 1. patra.
 - **Výstup → Otevřít**: otevřít mračno nebo uloženou práci (.bin).

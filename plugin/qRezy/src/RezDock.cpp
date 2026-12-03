@@ -944,13 +944,23 @@ void RezDock::setWorkMode( bool on )
 	{
 		return;
 	}
-	QSettings().setValue( QStringLiteral( "qRezy/workMode" ), on );
+	QSettings st;
+	st.setValue( QStringLiteral( "qRezy/workMode" ), on );
+	// rozložení CloudCompare před pracovním režimem si pamatovat i po restartu (qRezy/workSavedState)
+	const QString key = QStringLiteral( "qRezy/workSavedState" );
 	if ( on )
 	{
 		if ( m_savedLayout.isEmpty() )
 		{
+			m_savedLayout = st.value( key ).toByteArray();
+		}
+		if ( m_savedLayout.isEmpty() )
+		{
 			m_savedLayout = mw->saveState();
 		}
+		st.setValue( key, m_savedLayout );
+		// při zavření CloudCompare vrátit rozložení, aby si CC neuložil schované lišty a panely
+		mw->installEventFilter( this );
 		for ( QToolBar* tb : mw->findChildren<QToolBar*>( QString(), Qt::FindDirectChildrenOnly ) )
 		{
 			if ( tb != m_toolbar && tb != m_palette )
@@ -968,16 +978,33 @@ void RezDock::setWorkMode( bool on )
 	}
 	else
 	{
-		if ( !m_savedLayout.isEmpty() )
+		mw->removeEventFilter( this );
+		QByteArray saved = m_savedLayout.isEmpty() ? st.value( key ).toByteArray() : m_savedLayout;
+		if ( !saved.isEmpty() )
 		{
-			mw->restoreState( m_savedLayout );
-			m_savedLayout.clear();
+			mw->restoreState( saved );
 		}
-		else
+		m_savedLayout.clear();
+		st.remove( key );
+		// pojistka: když po obnovení není vidět žádná lišta CloudCompare (např. CC si uložil schované rozložení),
+		// ukázat všechny lišty i panely (DB Tree, Properties, Console)
+		bool anyBar = false;
+		for ( QToolBar* tb : mw->findChildren<QToolBar*>( QString(), Qt::FindDirectChildrenOnly ) )
+		{
+			anyBar = anyBar || ( tb != m_toolbar && tb != m_palette && tb->isVisible() );
+		}
+		if ( !anyBar )
 		{
 			for ( QToolBar* tb : mw->findChildren<QToolBar*>( QString(), Qt::FindDirectChildrenOnly ) )
 			{
 				tb->show();
+			}
+			for ( QDockWidget* dw : mw->findChildren<QDockWidget*>( QString(), Qt::FindDirectChildrenOnly ) )
+			{
+				if ( dw->windowTitle() != QStringLiteral( "Řezy – 3D" ) )
+				{
+					dw->show();
+				}
 			}
 		}
 		show();
@@ -2296,6 +2323,24 @@ void RezDock::closeEvent( QCloseEvent* event )
 
 bool RezDock::eventFilter( QObject* obj, QEvent* event )
 {
+	if ( event->type() == QEvent::Close && obj == parentWidget() && !m_savedLayout.isEmpty() )
+	{
+		// zavírá se CloudCompare v pracovním režimu: vrátit rozložení, ať si CC uloží lišty a panely viditelné;
+		// pracovní režim zůstává zapnutý (qRezy/workMode) a po spuštění Řezů se znovu použije
+		if ( auto* mw = qobject_cast<QMainWindow*>( obj ) )
+		{
+			const QByteArray saved = m_savedLayout;
+			mw->restoreState( saved );
+			QTimer::singleShot( 0, this, [this, mw]()
+			{
+				if ( mw->isVisible() && m_workAct && m_workAct->isChecked() )
+				{
+					setWorkMode( true ); // zavření zrušeno → zpět do pracovního režimu
+				}
+			} );
+		}
+		return false;
+	}
 	if ( event->type() == QEvent::Wheel )
 	{
 		QWidget* wdg = qobject_cast<QWidget*>( obj );
