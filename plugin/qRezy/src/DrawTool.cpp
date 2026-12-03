@@ -475,6 +475,11 @@ bool DrawTool::start( ccGenericPointCloud* cloud )
 	{
 		w->setFocus();
 	}
+	if ( !m_parkWin && m_app )
+	{
+		// odstavné okno pro rychlé kreslení čar vytvořit hned (ne uprostřed kreslení)
+		m_app->createGLWindow( m_parkWin, m_parkWidget );
+	}
 	m_layer = new RezLayer;
 	m_layer->setDisplay( m_win );
 	m_win->addToOwnDB( m_layer );

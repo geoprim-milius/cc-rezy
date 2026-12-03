@@ -27,7 +27,7 @@
 
 bool& RezLayer::cacheEnabled()
 {
-	static bool on = true;
+	static bool on = !qEnvironmentVariableIsSet( "QREZY_NOCACHE" );
 	return on;
 }
 
@@ -172,9 +172,16 @@ void RezLayer::drawLines( QOpenGLFunctions_2_1* gl, const ccGLCameraParameters& 
 	gl->glDisable( GL_DEPTH_TEST );
 	gl->glDisable( GL_TEXTURE_2D );
 	gl->glDisable( GL_BLEND );
+	// hloubku (z) zploštit: čáry nejsou mezi objekty okna, CloudCompare podle nich nepočítá
+	// přední / zadní ořezovou rovinu – jinak by se čáry nad mračnem mohly oříznout
+	ccGLMatrixd proj = cam.projectionMat;
+	proj.data()[2] = 0.0;
+	proj.data()[6] = 0.0;
+	proj.data()[10] = 0.0;
+	proj.data()[14] = 0.0;
 	gl->glMatrixMode( GL_PROJECTION );
 	gl->glPushMatrix();
-	gl->glLoadMatrixd( cam.projectionMat.data() );
+	gl->glLoadMatrixd( proj.data() );
 	gl->glMatrixMode( GL_MODELVIEW );
 	gl->glPushMatrix();
 	gl->glLoadMatrixd( cam.modelViewMat.data() );
@@ -354,10 +361,16 @@ void RezLayer::drawMeOnly( CC_DRAW_CONTEXT& context )
 	{
 		// celá vrstva (items) do obrázku okna; znovu jen při změně pohledu nebo kresby
 		QOpenGLFunctions* f = ctx->functions();
+		GLint prevFbo = 0;
+		GLint vp[4] = { 0, 0, W, H };
+		f->glGetIntegerv( GL_FRAMEBUFFER_BINDING, &prevFbo );
+		f->glGetIntegerv( GL_VIEWPORT, vp );
 		if ( !m_fbo || m_fbo->width() != W || m_fbo->height() != H )
 		{
 			delete m_fbo;
 			m_fbo = new QOpenGLFramebufferObject( W, H, QOpenGLFramebufferObject::NoAttachment, GL_TEXTURE_2D, GL_RGBA8 );
+			// konstruktor může přepnout cíl kreslení – vrátit ten, do kterého kreslí CloudCompare
+			f->glBindFramebuffer( GL_FRAMEBUFFER, static_cast<GLuint>( prevFbo ) );
 			m_fboSig = 0;
 			if ( !m_fbo->isValid() )
 			{
@@ -372,10 +385,6 @@ void RezLayer::drawMeOnly( CC_DRAW_CONTEXT& context )
 			if ( sig != m_fboSig )
 			{
 				PerfScope perfB_( "popisky – nové vykreslení" );
-				GLint prevFbo = 0;
-				GLint vp[4] = { 0, 0, W, H };
-				f->glGetIntegerv( GL_FRAMEBUFFER_BINDING, &prevFbo );
-				f->glGetIntegerv( GL_VIEWPORT, vp );
 				f->glBindFramebuffer( GL_FRAMEBUFFER, m_fbo->handle() );
 				f->glViewport( 0, 0, W, H );
 				gl->glPushAttrib( GL_COLOR_BUFFER_BIT | GL_ENABLE_BIT );

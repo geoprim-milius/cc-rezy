@@ -220,3 +220,6 @@ Od v1.47 se celá vrstva popisků (texty, kóty, čísla / kódy / výšky změ�
 V okně kresby **F12** spustí měření (15 s, F12 = ukončit dřív): hýbejte myší tak, jak to seká. Pak se ukáže souhrn – počet pohybů myši a překreslení okna za sekundu a průměrný / nejdelší čas jednotlivých kroků (přichytávání, náhled, stavový řádek, vykreslení okna). Souhrn je i v konzoli CloudCompare a zkopírovaný ve schránce (Ctrl+V).
 
 Od v1.50: seznam čar pro přichytávání se pamatuje mezi pohyby myši (přestaví se jen při změně výkresu nebo pohledu); 3D náhled a pomocný řez se po kreslení obnoví až po krátké pauze (0,3 s), ne po každé čáře.
+
+## Rychlé kreslení čar (od v1.51)
+Čáry výkresu kreslí vrstva Řezů (spolu s popisky, z obrázku okna), ne CloudCompare spolu s mračnem – po nakreslení nebo úpravě čáry se proto nepřekresluje mračno a klik je okamžitý i u velkého mračna. Data čar (ukládání, DGN, Zpět) se nemění; když se kreslení vypne, kreslí čáry zase CloudCompare. Přepínač **Řezy a pohledy → Zobrazení → Rychlé kreslení čar** nebo **Ctrl+F12** – vypnuto = čáry kreslí CloudCompare přesně jako dřív (pro porovnání). Rozdíl: žlutý rámeček vybraného mračna (výběr v DB Tree) je jen kolem mračna, ne kolem mračna i čar.

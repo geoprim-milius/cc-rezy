@@ -5892,7 +5892,15 @@ void RezDock::selfTest()
 						QTimer::singleShot( 2500, this, [this, mark]()
 						{
 							m_draw->setLineLayer( true );
-							QTimer::singleShot( 2500, this, [mark]() { mark( QStringLiteral( "new2.ready" ) ); } );
+							QTimer::singleShot( 2500, this, [this, mark]()
+							{
+								mark( QStringLiteral( "new2.ready" ) );
+								QTimer::singleShot( 2500, this, [this, mark]()
+								{
+									m_drawAct->setChecked( false ); // kreslení vypnout – čáry zase kreslí CloudCompare
+									QTimer::singleShot( 2500, this, [mark]() { mark( QStringLiteral( "off.ready" ) ); } );
+								} );
+							} );
 						} );
 					} );
 				} );
