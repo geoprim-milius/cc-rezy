@@ -20,6 +20,9 @@
 #include <set>
 
 #include <QApplication>
+#include <QMessageBox>
+#include <QElapsedTimer>
+#include <QClipboard>
 #include <QColor>
 #include <QCursor>
 #include <QFile>
@@ -648,6 +651,7 @@ void DrawTool::setHidden( bool hidden )
 
 void DrawTool::setMode( Mode m )
 {
+	m_secReturn = 0; // jiný nástroj = pomocný řez pro popis místnosti / okno se už nezadává
 	pruneSelection();
 	if ( m == Mode::Delete && !m_selSet.empty() )
 	{
@@ -748,7 +752,6 @@ void DrawTool::resetTool()
 	m_dimWaitText = false;
 	m_acquired.clear();
 	m_acqDirs.clear();
-	m_secPick = 0;
 	select( nullptr );
 	updateTip();
 	updateStatus();
@@ -1291,6 +1294,7 @@ CCVector2d DrawTool::applyOrtho( const CCVector2d& from, const CCVector2d& to ) 
 
 CCVector2d DrawTool::cursorPoint( const QPoint& pos, SnapType& type, const CCVector2d* orthoFrom, TrackLines* lines ) const
 {
+	PerfScope perf_( "cursorPoint (přichytávání)" );
 	CCVector2d P = snapPoint( pos, type );
 	m_perpRefValid = false;
 	if ( m_perpLock && orthoFrom && m_mode == Mode::Line )
@@ -2844,14 +2848,6 @@ bool DrawTool::previewGeometry( CCVector2d& a, CCVector2d& b ) const
 void DrawTool::onDataPoint( const QPoint& pos )
 {
 	SnapType st;
-	if ( m_secPick != 0 && m_frame.plan && ( m_mode == Mode::RoomLabel || m_mode == Mode::Opening ) && !m_roomPlacing )
-	{
-		secPickClick( pos ); // místo pomocného řezu (popis místnosti, okno)
-		updateTip();
-		updateStatus();
-		redraw2D();
-		return;
-	}
 	switch ( m_mode )
 	{
 	case Mode::Line:
@@ -3026,7 +3022,10 @@ void DrawTool::onDataPoint( const QPoint& pos )
 				const CCVector3d A3 = m_frame.to3D( m_base, false );
 				const CCVector3d B3 = m_frame.to3D( m_secB, false );
 				const CCVector3d C3 = m_frame.to3D( C, false );
-				m_doorPend = false; // nový pomocný řez od uživatele – dveře už výšku nečekají
+				if ( m_secReturn == 0 )
+				{
+					m_doorPend = false; // nový pomocný řez od uživatele – dveře už výšku nečekají
+				}
 				if ( m_defKind == 2 && m_frame.plan )
 				{
 					// pomocný řez: čára a šipky zůstanou v půdorysu, dokud je nezruší pravé tlačítko (v klidu nástroje)
@@ -3043,6 +3042,11 @@ void DrawTool::onDataPoint( const QPoint& pos )
 					m_auxKN = m_frame.to3D( m_base + n, false ) - A3;
 				}
 				Q_EMIT sectionDefined( m_defKind, A3.x, A3.y, B3.x, B3.y, C3.x, C3.y );
+				if ( m_secReturn != 0 )
+				{
+					finishSecReturn( true ); // popis místnosti / okno: výška z tohoto řezu
+					return;
+				}
 			}
 			m_mode = m_prevMode;
 			Q_EMIT modeChanged( m_mode );
@@ -4870,7 +4874,7 @@ void DrawTool::updateTip()
 	}
 
 	// popis místnosti: obrys klikaný po bodech (fialově), náhled úseku ke kurzoru a uzavření
-	if ( m_mode == Mode::RoomLabel && !m_roomPlacing && !m_roomPoly.empty() )
+	if ( ( m_mode == Mode::RoomLabel || ( m_mode == Mode::SectionDef && m_secReturn == 2 ) ) && !m_roomPlacing && !m_roomPoly.empty() )
 	{
 		const ccColor::Rgb mg( 220, 80, 220 );
 		for ( size_t k = 0; k + 1 < m_roomPoly.size(); ++k )
@@ -4888,30 +4892,6 @@ void DrawTool::updateTip()
 			{
 				segment( m_cursor, m_roomPoly.front(), ccColor::Rgb( 230, 160, 230 ), 1.0f );
 			}
-		}
-	}
-
-	// místo pomocného řezu (popis místnosti, okno): fialová čára od 1. bodu ke kurzoru, šipka = směr pohledu
-	if ( m_secPick >= 2 && m_hasCursor && m_frame.plan )
-	{
-		const ccColor::Rgb mg( 220, 80, 220 );
-		const CCVector2d B = m_secPick == 2 ? m_cursor : m_secPickB;
-		segment( m_secPickA, B, mg, 2.0f );
-		CCVector2d d = B - m_secPickA;
-		if ( m_secPick == 3 && d.norm() > 1e-9 )
-		{
-			// šipka na stranu kurzoru = směr pohledu
-			d.normalize();
-			const CCVector2d mid = ( m_secPickA + B ) * 0.5;
-			CCVector2d nrm( -d.y, d.x );
-			if ( ( m_cursor - mid ).dot( nrm ) < 0.0 )
-			{
-				nrm = nrm * -1.0;
-			}
-			const double a = 0.4 * m_scale;
-			segment( mid, mid + nrm * a, mg, 2.0f );
-			segment( mid + nrm * a, mid + nrm * ( a * 0.6 ) + d * ( a * 0.25 ), mg, 2.0f );
-			segment( mid + nrm * a, mid + nrm * ( a * 0.6 ) - d * ( a * 0.25 ), mg, 2.0f );
 		}
 	}
 
@@ -5565,6 +5545,7 @@ bool DrawTool::pickingCursor() const
 
 void DrawTool::updateStatus()
 {
+	PerfScope perf_( "updateStatus" );
 	QString prompt;
 	switch ( m_mode )
 	{
@@ -5617,20 +5598,14 @@ void DrawTool::updateStatus()
 		}
 		else
 		{
-			prompt = m_secPick == 1 ? QStringLiteral( "Popis místnosti: výměra %1 m² – klikněte začátek pomocného řezu (Enter = přes těžiště, pravé = bez řezu)" ).arg( m_roomArea, 0, 'f', 2 )
-			       : m_secPick == 2 ? QStringLiteral( "Popis místnosti: druhý bod pomocného řezu (pravé = zpět)" )
-			       : m_secPick == 3 ? QStringLiteral( "Popis místnosti: klikněte na stranu, kam se díváte (pravé = zpět)" )
-			       : m_roomPolyDone && m_doorPend && m_doorKind == 2
+			prompt = m_roomPolyDone && m_doorPend && m_doorKind == 2
 			           ? QStringLiteral( "Popis místnosti: výměra %1 m² – v pomocném řezu klikněte podlahu a strop, Enter (klik do půdorysu = nový obrys)" ).arg( m_roomArea, 0, 'f', 2 )
 			       : m_roomPoly.empty() ? QStringLiteral( "Popis místnosti: klikejte body obrysu místnosti (pravé = zpět o bod)" )
 			                            : QStringLiteral( "Popis místnosti: další bod obrysu, klik na první bod nebo Enter = uzavřít (%1 bodů, pravé = zpět o bod)" ).arg( m_roomPoly.size() );
 		}
 		break;
 	case Mode::Opening:
-		prompt = m_secPick == 1 ? QStringLiteral( "Okno: klikněte začátek pomocného řezu (Enter = kolmo přes střed okna, pravé = bez řezu)" )
-		       : m_secPick == 2 ? QStringLiteral( "Okno: druhý bod pomocného řezu (pravé = zpět)" )
-		       : m_secPick == 3 ? QStringLiteral( "Okno: klikněte na stranu, kam se díváte (pravé = zpět)" )
-		       : m_step == 0 ? QStringLiteral( "Okno: první konec otvoru" )
+		prompt = m_step == 0 ? QStringLiteral( "Okno: první konec otvoru" )
 		       : m_step == 1 ? QStringLiteral( "Okno: druhý konec otvoru" )
 		                     : QStringLiteral( "Okno: klikněte na stranu, kam půjde kóta (do místnosti)" );
 		break;
@@ -5640,6 +5615,11 @@ void DrawTool::updateStatus()
 		prompt = m_step == 0 ? n + QStringLiteral( ": první bod roviny" )
 		       : m_step == 1 ? n + QStringLiteral( ": druhý bod roviny" )
 		                     : n + QStringLiteral( ": klikněte na stranu, KAM se díváte (šipky)" );
+		if ( m_secReturn != 0 )
+		{
+			prompt += m_secReturn == 1 ? QStringLiteral( " – pro okno (Enter = kolmo přes střed, Esc = bez řezu)" )
+			                           : QStringLiteral( " – pro popis místnosti (Enter = přes těžiště, Esc = bez řezu)" );
+		}
 	}
 		break;
 	case Mode::Move:
@@ -5891,6 +5871,18 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 		return QObject::eventFilter( obj, event );
 	}
 
+	// měření plynulosti (F12): kolik trvá samotné překreslení okna (vykreslení se spustí tady, aby šlo změřit)
+	if ( PerfStats::on() && !m_paintMeasuring && ( event->type() == QEvent::UpdateRequest || event->type() == QEvent::Paint ) )
+	{
+		m_paintMeasuring = true;
+		{
+			PerfScope perf_( "paint (vykreslení okna)" );
+			obj->event( event );
+		}
+		m_paintMeasuring = false;
+		return true;
+	}
+
 	switch ( event->type() )
 	{
 	case QEvent::MouseButtonPress:
@@ -6098,24 +6090,23 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 				redraw2D();
 				return true;
 			}
-			// místo pomocného řezu: pravé = zpět o bod, u prvního bodu výběr místa zrušit (řez se neudělá)
-			if ( m_secPick != 0 )
+			// pomocný řez pro popis místnosti / okno: pravé = zpět o krok, u 1. bodu bez řezu (návrat do nástroje)
+			if ( m_mode == Mode::SectionDef && m_secReturn != 0 )
 			{
-				if ( m_secPick >= 2 )
+				if ( m_step > 0 )
 				{
-					--m_secPick;
+					--m_step;
 					m_flash = QStringLiteral( "Pomocný řez: zpět o krok" );
+					updateStatus();
+					keepCrossCursor();
+					updateTip();
+					redraw2D();
 				}
 				else
 				{
-					m_secPick = 0;
-					m_doorPend = false;
 					m_flash = QStringLiteral( "Pomocný řez zrušen (bez zápisu výšky)" );
+					finishSecReturn( false );
 				}
-				updateStatus();
-				keepCrossCursor();
-				updateTip();
-				redraw2D();
 				return true;
 			}
 			// výběr: prvky na sobě – pravé přepne na další prvek v místě kliku, po posledním výběr zruší
@@ -6437,22 +6428,13 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 				Q_EMIT guideKey( k == Qt::Key_N ? 0 : 1 ); // N = svislé vodicí z půdorysu, M = vodorovné z reference
 			}
 		}
-		else if ( ( k == Qt::Key_Return || k == Qt::Key_Enter ) && m_typed.isEmpty() && m_secPick != 0 && ( m_mode == Mode::RoomLabel || m_mode == Mode::Opening ) )
+		else if ( ( k == Qt::Key_Return || k == Qt::Key_Enter ) && m_typed.isEmpty() && m_mode == Mode::SectionDef && m_secReturn != 0 && m_step == 0 )
 		{
 			if ( event->type() == QEvent::KeyPress )
 			{
 				// Enter = automatický pomocný řez (okno kolmo přes střed, místnost přes těžiště)
-				const int kind = m_secPickKind;
-				m_secPick = 0;
 				emitAuxSection( m_secAutoA, m_secAutoB, m_secAutoS );
-				Q_EMIT doorHeightWanted( kind );
-				if ( kind == 2 )
-				{
-					m_flash = QStringLiteral( "Popis místnosti: výměra %1 m² – v pomocném řezu klikněte podlahu a strop, Enter" ).arg( m_roomArea, 0, 'f', 2 );
-				}
-				updateTip();
-				updateStatus();
-				redraw2D();
+				finishSecReturn( true );
 			}
 		}
 		else if ( ( k == Qt::Key_Return || k == Qt::Key_Enter ) && m_typed.isEmpty() && m_mode == Mode::RoomLabel && !m_roomPlacing && !m_roomPolyDone && m_roomPoly.size() >= 3 )
@@ -6512,14 +6494,10 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 			if ( event->type() == QEvent::KeyPress )
 			{
 				// Esc = zrušit krok; bez rozdělané práce zpět na Výběr (jako ve Vrstevnicích)
-				if ( m_secPick != 0 )
+				if ( m_mode == Mode::SectionDef && m_secReturn != 0 )
 				{
-					m_secPick = 0;
-					m_doorPend = false;
 					m_flash = QStringLiteral( "Pomocný řez zrušen (bez zápisu výšky)" );
-					updateStatus();
-					updateTip();
-					redraw2D();
+					finishSecReturn( false );
 				}
 				else if ( m_mode == Mode::Select && m_step == 0 )
 				{
@@ -6559,6 +6537,13 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 		{
 			if ( event->type() == QEvent::KeyPress )
 				setOrtho( !m_ortho );
+		}
+		else if ( k == Qt::Key_F12 && !ctrl )
+		{
+			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
+			{
+				togglePerfMeasure();
+			}
 		}
 		else if ( k == Qt::Key_F11 && !ctrl )
 		{
@@ -9785,56 +9770,51 @@ void DrawTool::emitAuxSection( const CCVector2d& A, const CCVector2d& B, const C
 
 void DrawTool::startSecPick( int kind, const CCVector2d& autoA, const CCVector2d& autoB, const CCVector2d& autoS )
 {
-	m_secPick = 1;
-	m_secPickKind = kind;
 	m_secAutoA = autoA;
 	m_secAutoB = autoB;
 	m_secAutoS = autoS;
-	m_flash = kind == 1 ? QStringLiteral( "Okno: klikněte 2 body pomocného řezu a stranu pohledu (Enter = kolmo přes střed okna)" )
-	                    : QStringLiteral( "Popis místnosti: klikněte 2 body pomocného řezu a stranu pohledu (Enter = přes těžiště)" );
-	updateStatus();
-	updateTip();
-	redraw2D();
+	// až po dokončení kliku (volající ještě nastavuje stav nástroje): přepnout do nástroje Pomocný řez –
+	// stejné trasování, Ortho, přichytávání a šipky; po zadání se vrátí do popisu místnosti / okna
+	QTimer::singleShot( 0, this, [this, kind]()
+	{
+		if ( m_mode != Mode::RoomLabel && m_mode != Mode::Opening )
+		{
+			return;
+		}
+		m_defKind = 2;
+		setMode( Mode::SectionDef );
+		m_secReturn = kind;
+		m_flash = kind == 1 ? QStringLiteral( "Okno: zadejte pomocný řez – 2 body a strana pohledu (Enter = kolmo přes střed okna, Esc = bez řezu)" )
+		                    : QStringLiteral( "Popis místnosti: zadejte pomocný řez – 2 body a strana pohledu (Enter = přes těžiště, Esc = bez řezu)" );
+		updateStatus();
+		updateTip();
+		redraw2D();
+	} );
 }
 
-bool DrawTool::secPickClick( const QPoint& pos )
+void DrawTool::finishSecReturn( bool done )
 {
-	if ( m_secPick == 0 )
+	const int kind = m_secReturn;
+	m_secReturn = 0;
+	if ( done )
 	{
-		return false;
-	}
-	SnapType st;
-	if ( m_secPick == 1 )
-	{
-		m_secPickA = cursorPoint( pos, st, nullptr );
-		m_secPick = 2;
-		return true;
-	}
-	if ( m_secPick == 2 )
-	{
-		const CCVector2d Q = cursorPoint( pos, st, &m_secPickA );
-		if ( dist( Q, m_secPickA ) >= 0.05 * m_scale )
+		Q_EMIT doorHeightWanted( kind );
+		if ( kind == 2 )
 		{
-			m_secPickB = Q;
-			m_secPick = 3;
+			m_flash = QStringLiteral( "Popis místnosti: výměra %1 m² – v pomocném řezu klikněte podlahu a strop, Enter" ).arg( m_roomArea, 0, 'f', 2 );
 		}
-		return true; // příliš krátká čára – čeká se dál
 	}
-	// 3. klik = strana, kam se díváte (jako u pracovního řezu)
-	CCVector2d S;
-	if ( !screenToLocal( pos, S ) )
+	else
 	{
-		return true;
+		m_doorPend = false;
 	}
-	const int kind = m_secPickKind;
-	m_secPick = 0;
-	emitAuxSection( m_secPickA, m_secPickB, S );
-	Q_EMIT doorHeightWanted( kind );
-	if ( kind == 2 )
-	{
-		m_flash = QStringLiteral( "Popis místnosti: výměra %1 m² – v pomocném řezu klikněte podlahu a strop, Enter" ).arg( m_roomArea, 0, 'f', 2 );
-	}
-	return true;
+	m_mode = m_prevMode; // zpět do popisu místnosti / okna (obrys místnosti zůstává)
+	Q_EMIT modeChanged( m_mode );
+	resetTool();
+	updateStatus();
+	keepCrossCursor();
+	updateTip();
+	redraw2D();
 }
 
 bool DrawTool::writeDoorHeight( const QString& text )
@@ -10063,3 +10043,74 @@ void DrawTool::buildRoomLabel( const CCVector2d& cursor )
 	updateTip();
 }
 
+
+void DrawTool::togglePerfMeasure()
+{
+	if ( !PerfStats::on() )
+	{
+		PerfStats::data().clear();
+		PerfStats::on() = true;
+		if ( !m_perfWall )
+		{
+			m_perfWall = new QElapsedTimer;
+		}
+		m_perfWall->start();
+		if ( !m_perfStop )
+		{
+			m_perfStop = new QTimer( this );
+			m_perfStop->setSingleShot( true );
+			connect( m_perfStop, &QTimer::timeout, this, [this]() { if ( PerfStats::on() ) togglePerfMeasure(); } );
+		}
+		m_perfStop->start( 15000 );
+		m_flash = QStringLiteral( "Měření plynulosti: hýbejte myší po výkresu tak, jak to seká (15 s, F12 = ukončit dřív)" );
+		updateStatus();
+		return;
+	}
+	PerfStats::on() = false;
+	if ( m_perfStop )
+	{
+		m_perfStop->stop();
+	}
+	const double wall = m_perfWall ? m_perfWall->nsecsElapsed() / 1e9 : 0.0;
+	QStringList lines;
+	ccHObject* grp = drawingGroup( false );
+	lines << QStringLiteral( "[Řezy] Měření plynulosti – %1 s, objektů ve výkresu %2, režim %3" )
+	             .arg( wall, 0, 'f', 1 )
+	             .arg( grp ? grp->getChildrenNumber() : 0u )
+	             .arg( static_cast<int>( m_mode ) );
+	auto perSec = [wall]( long long n ) { return wall > 0.01 ? n / wall : 0.0; };
+	const auto& d = PerfStats::data();
+	auto it = d.find( "mouseMove" );
+	if ( it != d.end() )
+	{
+		lines << QStringLiteral( "  pohybů myši: %1 (%2 /s)" ).arg( it->second.n ).arg( perSec( it->second.n ), 0, 'f', 0 );
+	}
+	it = d.find( "paint (vykreslení okna)" );
+	if ( it != d.end() )
+	{
+		lines << QStringLiteral( "  překreslení okna: %1 (%2 /s)" ).arg( it->second.n ).arg( perSec( it->second.n ), 0, 'f', 0 );
+	}
+	for ( const auto& kv : d )
+	{
+		lines << QStringLiteral( "  %1  n=%2  průměr %3 ms  max %4 ms" )
+		             .arg( QString::fromUtf8( kv.first.c_str() ), -30 )
+		             .arg( kv.second.n )
+		             .arg( kv.second.n ? kv.second.sum / kv.second.n : 0.0, 0, 'f', 2 )
+		             .arg( kv.second.max, 0, 'f', 2 );
+	}
+	const QString report = lines.join( QLatin1Char( '\n' ) );
+	if ( m_app )
+	{
+		for ( const QString& l : lines )
+		{
+			m_app->dispToConsole( l, ccMainAppInterface::STD_CONSOLE_MESSAGE );
+		}
+	}
+	if ( QClipboard* cb = QApplication::clipboard() )
+	{
+		cb->setText( report );
+	}
+	m_flash = QStringLiteral( "Měření plynulosti hotovo – výsledek je v konzoli a ve schránce (Ctrl+V)" );
+	updateStatus();
+	QMessageBox::information( nullptr, QStringLiteral( "Řezy – měření plynulosti" ), report + QStringLiteral( "\n\nVýsledek je zkopírovaný ve schránce." ) );
+}

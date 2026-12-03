@@ -294,7 +294,7 @@ public:
 	//! začít umisťovat popis místnosti (za myší / s odkazovou čárou)
 	void startRoomPlace( const RoomLabelData& d );
 	int doorPendingKind() const { return m_doorKind; } //!< 0 dveře, 1 okno
-	void clearDoorPending() { m_doorPend = false; m_roomPoly.clear(); m_roomPolyDone = false; m_secPick = 0; }
+	void clearDoorPending() { m_doorPend = false; m_roomPoly.clear(); m_roomPolyDone = false; m_secReturn = 0; }
 	//! připravený text k ručnímu umístění (text visí na kurzoru, střed dole; klik = vložit, Esc = zrušit)
 	void startPlaceText( const QString& text, double angle, int level );
 	//! trám z pomocného řezu: 1. klik = začátek odkazové čáry, 2. klik = lom, text nad vodorovnou čarou (hladina PREKLADY)
@@ -576,6 +576,11 @@ private:
 	CCVector2d m_hoverCand;               //!< bod pod kurzorem (kandidát na získání)
 	bool m_hoverValid = false;
 	class QTimer* m_hoverTimer = nullptr;
+	//! F12: měření plynulosti (počty a časy pohybu myši, překreslení okna…) → konzole + schránka
+	void togglePerfMeasure();
+	bool m_paintMeasuring = false;
+	class QElapsedTimer* m_perfWall = nullptr;
+	class QTimer* m_perfStop = nullptr;
 	bool m_cursorTracked = false;         //!< kurzor je na pomocné čáře
 	CCVector2d m_trackFrom;               //!< bod, od kterého vede pomocná čára
 	std::vector<std::pair<CCVector2d, CCVector2d>> m_trackLines; //!< (bod, směr) zobrazené pomocné čáry
@@ -739,17 +744,15 @@ private:
 	double m_roomArea = -1.0;
 	std::vector<CCVector2d> m_roomPoly; //!< obrys místnosti klikaný po bodech (výměra)
 	bool m_roomPolyDone = false;        //!< obrys uzavřen, čeká se na pomocný řez
-	//! místo pomocného řezu si určí uživatel (popis místnosti, okno): 0 = nic, 1 = čeká se 1. bod, 2 = 2. bod, 3 = strana pohledu
-	int m_secPick = 0;
-	int m_secPickKind = 0;  //!< doorHeightWanted: 1 okno, 2 místnost
-	CCVector2d m_secPickA;  //!< 1. bod čáry řezu
-	CCVector2d m_secPickB;  //!< 2. bod čáry řezu (3. klik = strana pohledu)
+	//! místo pomocného řezu u popisu místnosti / okna zadá uživatel nástrojem Pomocný řez (SectionDef, m_defKind 2);
+	//! m_secReturn = co čeká na výšku (doorHeightWanted: 1 okno, 2 místnost), 0 = běžný pomocný řez
+	int m_secReturn = 0;
 	CCVector2d m_secAutoA;  //!< automatický řez (Enter): konce a bod strany pohledu
 	CCVector2d m_secAutoB;
 	CCVector2d m_secAutoS;
 	void startSecPick( int kind, const CCVector2d& autoA, const CCVector2d& autoB, const CCVector2d& autoS );
 	void emitAuxSection( const CCVector2d& A, const CCVector2d& B, const CCVector2d& S );
-	bool secPickClick( const QPoint& pos );
+	void finishSecReturn( bool done ); //!< po zadání (done) / zrušení řezu: výška se čeká / nečeká, návrat do nástroje
 	void finishRoomPoly();
 	double roomPolyArea( const std::vector<CCVector2d>& p ) const; //!< výměra v m²
 	CCVector2d m_lead0;
