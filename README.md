@@ -214,5 +214,6 @@ Oblouky se ukládají jako oblouk (typ 16).
 Nakreslené čáry jsou v seznamu objektů pod mračnem ve skupině *Výkres (Řezy)*
 a uloží se s projektem CloudCompare (.bin).
 
-## Rychlé kreslení popisků
-Od v1.47 se celá vrstva popisků (texty, kóty, čísla / kódy / výšky změřených bodů) pamatuje jako obrázek okna a znovu se kreslí jen při posunu / přiblížení pohledu nebo změně kresby; při pohybu kříže se jen položí hotový obrázek (kříž plynule ~60 snímků/s). **Shift+F12** rychlé kreslení vypne / zapne (kdyby s nějakou grafikou popisky zmizely nebo se kreslily špatně).
+## Měření plynulosti (F12)
+Od v1.47 se celá vrstva popisků (texty, kóty, čísla / kódy / výšky změřených bodů) pamatuje jako obrázek okna a znovu se kreslí jen při posunu / přiblížení pohledu nebo změně kresby; při pohybu kříže se jen položí hotový obrázek. Každý text se navíc vyrobí jen jednou (paměť textur). V měření: „popisky (texty, kóty)“ = čas na snímek, „popisky – nové vykreslení“ = kolikrát se vrstva kreslila znovu. **Shift+F12** rychlé kreslení popisků vypne / zapne (kdyby s nějakou grafikou popisky zmizely nebo se kreslily špatně).
+V okně kresby **F12** spustí měření (15 s, F12 = ukončit dřív): hýbejte myší tak, jak to seká. Pak se ukáže souhrn – počet pohybů myši a překreslení okna za sekundu a průměrný / nejdelší čas jednotlivých kroků (přichytávání, náhled, stavový řádek, vykreslení okna). Souhrn je i v konzoli CloudCompare a zkopírovaný ve schránce (Ctrl+V).

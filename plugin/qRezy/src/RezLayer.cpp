@@ -176,6 +176,10 @@ quint64 RezLayer::signature( const ccGLCameraParameters& cam, const QFont& base 
 
 void RezLayer::drawMeOnly( CC_DRAW_CONTEXT& context )
 {
+	if ( PerfStats::on() && MACRO_Draw3D( context ) )
+	{
+		PerfStats::add( "3D průchod (mračno, čáry)", 0.0 ); // měření F12: kolikrát se kreslilo i mračno a čáry
+	}
 	if ( !MACRO_Draw2D( context ) || !MACRO_Foreground( context ) || !context.display || ( items.empty() && temp.empty() ) )
 	{
 		return;

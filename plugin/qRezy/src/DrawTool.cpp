@@ -5871,6 +5871,18 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 		return QObject::eventFilter( obj, event );
 	}
 
+	// měření plynulosti (F12): kolik trvá samotné překreslení okna (vykreslení se spustí tady, aby šlo změřit)
+	if ( PerfStats::on() && !m_paintMeasuring && ( event->type() == QEvent::UpdateRequest || event->type() == QEvent::Paint ) )
+	{
+		m_paintMeasuring = true;
+		{
+			PerfScope perf_( "paint (vykreslení okna)" );
+			obj->event( event );
+		}
+		m_paintMeasuring = false;
+		return true;
+	}
+
 	switch ( event->type() )
 	{
 	case QEvent::MouseButtonPress:
@@ -6526,16 +6538,23 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 			if ( event->type() == QEvent::KeyPress )
 				setOrtho( !m_ortho );
 		}
-		else if ( k == Qt::Key_F12 && !ctrl && ( static_cast<QKeyEvent*>( event )->modifiers() & Qt::ShiftModifier ) )
+		else if ( k == Qt::Key_F12 && !ctrl )
 		{
 			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
 			{
-				// Shift+F12: vrstvu popisků ukládat do obrázku okna ano / ne (kdyby to grafika nezvládala)
-				RezLayer::cacheEnabled() = !RezLayer::cacheEnabled();
-				m_flash = RezLayer::cacheEnabled() ? QStringLiteral( "Popisky: rychlé kreslení z obrázku okna ZAPNUTO (Shift+F12)" )
-				                                   : QStringLiteral( "Popisky: rychlé kreslení z obrázku okna VYPNUTO (Shift+F12)" );
-				updateStatus();
-				redraw2D();
+				if ( static_cast<QKeyEvent*>( event )->modifiers() & Qt::ShiftModifier )
+				{
+					// Shift+F12: vrstvu popisků ukládat do obrázku okna ano / ne (kdyby to grafika nezvládala)
+					RezLayer::cacheEnabled() = !RezLayer::cacheEnabled();
+					m_flash = RezLayer::cacheEnabled() ? QStringLiteral( "Popisky: rychlé kreslení z obrázku okna ZAPNUTO (Shift+F12)" )
+					                                   : QStringLiteral( "Popisky: rychlé kreslení z obrázku okna VYPNUTO (Shift+F12)" );
+					updateStatus();
+					redraw2D();
+				}
+				else
+				{
+					togglePerfMeasure();
+				}
 			}
 		}
 		else if ( k == Qt::Key_F11 && !ctrl )
@@ -10037,3 +10056,73 @@ void DrawTool::buildRoomLabel( const CCVector2d& cursor )
 }
 
 
+void DrawTool::togglePerfMeasure()
+{
+	if ( !PerfStats::on() )
+	{
+		PerfStats::data().clear();
+		PerfStats::on() = true;
+		if ( !m_perfWall )
+		{
+			m_perfWall = new QElapsedTimer;
+		}
+		m_perfWall->start();
+		if ( !m_perfStop )
+		{
+			m_perfStop = new QTimer( this );
+			m_perfStop->setSingleShot( true );
+			connect( m_perfStop, &QTimer::timeout, this, [this]() { if ( PerfStats::on() ) togglePerfMeasure(); } );
+		}
+		m_perfStop->start( 15000 );
+		m_flash = QStringLiteral( "Měření plynulosti: hýbejte myší po výkresu tak, jak to seká (15 s, F12 = ukončit dřív)" );
+		updateStatus();
+		return;
+	}
+	PerfStats::on() = false;
+	if ( m_perfStop )
+	{
+		m_perfStop->stop();
+	}
+	const double wall = m_perfWall ? m_perfWall->nsecsElapsed() / 1e9 : 0.0;
+	QStringList lines;
+	ccHObject* grp = drawingGroup( false );
+	lines << QStringLiteral( "[Řezy] Měření plynulosti – %1 s, objektů ve výkresu %2, režim %3" )
+	             .arg( wall, 0, 'f', 1 )
+	             .arg( grp ? grp->getChildrenNumber() : 0u )
+	             .arg( static_cast<int>( m_mode ) );
+	auto perSec = [wall]( long long n ) { return wall > 0.01 ? n / wall : 0.0; };
+	const auto& d = PerfStats::data();
+	auto it = d.find( "mouseMove" );
+	if ( it != d.end() )
+	{
+		lines << QStringLiteral( "  pohybů myši: %1 (%2 /s)" ).arg( it->second.n ).arg( perSec( it->second.n ), 0, 'f', 0 );
+	}
+	it = d.find( "paint (vykreslení okna)" );
+	if ( it != d.end() )
+	{
+		lines << QStringLiteral( "  překreslení okna: %1 (%2 /s)" ).arg( it->second.n ).arg( perSec( it->second.n ), 0, 'f', 0 );
+	}
+	for ( const auto& kv : d )
+	{
+		lines << QStringLiteral( "  %1  n=%2  průměr %3 ms  max %4 ms" )
+		             .arg( QString::fromUtf8( kv.first.c_str() ), -30 )
+		             .arg( kv.second.n )
+		             .arg( kv.second.n ? kv.second.sum / kv.second.n : 0.0, 0, 'f', 2 )
+		             .arg( kv.second.max, 0, 'f', 2 );
+	}
+	const QString report = lines.join( QLatin1Char( '\n' ) );
+	if ( m_app )
+	{
+		for ( const QString& l : lines )
+		{
+			m_app->dispToConsole( l, ccMainAppInterface::STD_CONSOLE_MESSAGE );
+		}
+	}
+	if ( QClipboard* cb = QApplication::clipboard() )
+	{
+		cb->setText( report );
+	}
+	m_flash = QStringLiteral( "Měření plynulosti hotovo – výsledek je v konzoli a ve schránce (Ctrl+V)" );
+	updateStatus();
+	QMessageBox::information( nullptr, QStringLiteral( "Řezy – měření plynulosti" ), report + QStringLiteral( "\n\nVýsledek je zkopírovaný ve schránce." ) );
+}
