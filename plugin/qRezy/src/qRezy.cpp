@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QMainWindow>
 #include <QSettings>
+#include <QTimer>
 #include <QToolBar>
 
 qRezy::qRezy( QObject* parent )
@@ -29,6 +30,18 @@ QList<QAction*> qRezy::getActions()
 		m_action->setToolTip( QStringLiteral( "Řezy mračnem bodů – panel pro řez a kreslení" ) );
 		m_action->setIcon( getIcon() );
 		connect( m_action, &QAction::triggered, this, &qRezy::showDock );
+		if ( !qEnvironmentVariableIsEmpty( "QREZY_TEST_DIR" ) )
+		{
+			// samotest (porovnání obrazovek): po spuštění otevřít Řezy a projít zkoušku
+			QTimer::singleShot( 3000, this, [this]()
+			{
+				showDock();
+				if ( m_dock )
+				{
+					m_dock->selfTest();
+				}
+			} );
+		}
 	}
 	return { m_action };
 }

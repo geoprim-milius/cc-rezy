@@ -5835,3 +5835,68 @@ void RezDock::roomLabelDialog()
 	}
 	m_draw->startRoomPlace( d );
 }
+
+void RezDock::selfTest()
+{
+	const QString dir = qEnvironmentVariable( "QREZY_TEST_DIR" );
+	if ( dir.isEmpty() || !m_app )
+	{
+		return;
+	}
+	auto mark = [dir]( const QString& name )
+	{
+		QFile f( dir + QStringLiteral( "/" ) + name );
+		if ( f.open( QIODevice::WriteOnly ) )
+		{
+			f.write( "1" );
+		}
+	};
+	// zkušební mračno: podlaha a stěny místnosti 20 × 12 × 3 m s barvami
+	auto* pc = new ccPointCloud( QStringLiteral( "test" ) );
+	const int N = 200000;
+	pc->reserve( N );
+	pc->reserveTheRGBTable();
+	unsigned seed = 7;
+	auto rnd = [&seed]() { seed = seed * 1103515245u + 12345u; return ( ( seed >> 8 ) & 0xFFFF ) / 65535.0; };
+	for ( int i = 0; i < N; ++i )
+	{
+		const int k = i % 5;
+		double x = rnd() * 20.0, y = rnd() * 12.0, z = rnd() * 3.0;
+		if ( k == 0 ) z = 0.0;
+		else if ( k == 1 ) x = 0.0;
+		else if ( k == 2 ) x = 20.0;
+		else if ( k == 3 ) y = 0.0;
+		else y = 12.0;
+		pc->addPoint( CCVector3( static_cast<PointCoordinateType>( x ), static_cast<PointCoordinateType>( y ), static_cast<PointCoordinateType>( z ) ) );
+		pc->addColor( ccColor::Rgb( static_cast<ColorCompType>( 80 + 40 * k ), static_cast<ColorCompType>( 140 - 10 * k ), static_cast<ColorCompType>( 100 + 20 * ( k % 2 ) ) ) );
+	}
+	pc->showColors( true );
+	m_app->addToDB( pc, true, true, false, true );
+	m_app->setSelectedInDB( pc, true );
+	onSelectionChanged( { pc } );
+	QTimer::singleShot( 2000, this, [this, mark]()
+	{
+		m_drawAct->setChecked( true );
+		QTimer::singleShot( 2000, this, [this, mark]()
+		{
+			m_draw->testFill( 400 );
+			QTimer::singleShot( 2500, this, [this, mark]()
+			{
+				mark( QStringLiteral( "new.ready" ) );
+				QTimer::singleShot( 2500, this, [this, mark]()
+				{
+					m_draw->setLineLayer( false );
+					QTimer::singleShot( 2500, this, [this, mark]()
+					{
+						mark( QStringLiteral( "old.ready" ) );
+						QTimer::singleShot( 2500, this, [this, mark]()
+						{
+							m_draw->setLineLayer( true );
+							QTimer::singleShot( 2500, this, [mark]() { mark( QStringLiteral( "new2.ready" ) ); } );
+						} );
+					} );
+				} );
+			} );
+		} );
+	} );
+}

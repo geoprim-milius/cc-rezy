@@ -161,6 +161,8 @@ public:
 	//! hladiny, ze kterých nevedou vodicí čáry (z půdorysu ani vodorovné z Ref. pohledu)
 	void setGuideLayersOff( const std::set<int>& cats );
 	void benchFill();
+	//! samotest (QREZY_TEST_DIR): čáry do středu okna (jako prostřední klik s QREZY_BENCH) a výběr několika z nich
+	void testFill( int n );
 	//! vodicí čáry „viditelné“ jen z místnosti (zakrývání zdmi), jinak i za zdmi
 	void setGuideRoomOnly( bool on );
 	//! podlaha a strop místnosti v řezu / pohledu (z popisu místnosti): úsek u0…u1, výšky v (souřadnice výkresu)
@@ -400,6 +402,7 @@ private:
 	class ccGLWindowInterface* m_parkWin = nullptr; //!< neviditelné okno, ke kterému se čáry přiřadí (CC je pak nekreslí)
 	class QWidget* m_parkWidget = nullptr;
 	bool lineLayerActive() const { return m_lineLayerOn && m_win && m_layer; }
+	bool linesParked() const { return lineLayerActive() && m_parkWin; }
 	void parkLines();   //!< čáry skupiny výkresu přiřadit odstavnému oknu
 	void unparkLines(); //!< čáry vrátit oknu kreslení (CloudCompare je kreslí jako dřív)
 	void prepareNewLine( ccPolyline* poly ); //!< nová čára: rovnou odstavné okno (addToDB pak nemaže 3D vrstvu)

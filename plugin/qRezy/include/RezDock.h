@@ -143,6 +143,8 @@ private:
 	void zeroFromFloor();
 	double estimateFloor( ccGenericPointCloud* cloud ) const;
 	void setDrawing( bool on );
+	//! samotest pro porovnání obrazovek (proměnná prostředí QREZY_TEST_DIR): mračno, čáry, rychlé / staré kreslení čar
+	void selfTest();
 	void exportV7( const std::vector<int>& floorIds, bool sections );
 	void openSaveDialog();
 	bool chooseSeed( QWidget* parent );

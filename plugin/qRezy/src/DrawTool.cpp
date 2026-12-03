@@ -5479,7 +5479,7 @@ void DrawTool::redraw3D()
 	if ( m_win )
 	{
 		refreshLayer();
-		if ( lineLayerActive() )
+		if ( linesParked() )
 		{
 			// čáry kreslí vrstva Řezů – mračno (3D vrstva CloudCompare) se kvůli čárám nepřekresluje
 			m_win->redraw( true, false );
@@ -6072,7 +6072,7 @@ void DrawTool::benchFill()
 		{
 			const CCVector2d a = c + CCVector2d( ( rnd() - 0.5 ) * 2 * R, ( rnd() - 0.5 ) * 2 * R );
 			const CCVector2d b = a + CCVector2d( ( rnd() - 0.5 ) * 2.0 * m_scale, ( rnd() - 0.5 ) * 2.0 * m_scale );
-			addLine( a, b, Drawing::layerIdAt( i % 5 ), false, &u );
+			addLine( a, b, Drawing::layerIdAt( i % 5 ), i % 4 == 0, &u ); // každá 4. zakrytá (čárkovaně)
 		}
 	}
 	pushUndo( std::move( u ) );
@@ -10393,4 +10393,32 @@ void DrawTool::setSnapOn( bool on )
 	updateTip();
 	redrawOverlay();
 	Q_EMIT snapOnChanged( on );
+}
+
+void DrawTool::testFill( int n )
+{
+	if ( !m_win )
+	{
+		return;
+	}
+	qputenv( "QREZY_BENCH", QByteArray::number( n ) );
+	if ( QWidget* w = m_win->asWidget() )
+	{
+		m_mousePos = QPoint( w->width() / 2, w->height() / 2 );
+	}
+	benchFill();
+	// několik čar vybrat (barva výběru)
+	std::vector<ccPolyline*> sel;
+	if ( ccHObject* g = drawingGroup( false ) )
+	{
+		for ( unsigned i = 0; i < g->getChildrenNumber() && sel.size() < 6; ++i )
+		{
+			if ( g->getChild( i )->isA( CC_TYPES::POLY_LINE ) && i % 7 == 3 )
+			{
+				sel.push_back( static_cast<ccPolyline*>( g->getChild( i ) ) );
+			}
+		}
+	}
+	setSelection( sel );
+	redraw2D();
 }
