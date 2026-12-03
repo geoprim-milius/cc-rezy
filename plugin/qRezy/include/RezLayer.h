@@ -5,6 +5,7 @@
 
 #include <ccHObject.h>
 
+#include <QHash>
 #include <QString>
 
 #include <vector>
@@ -43,6 +44,28 @@ public:
 
 	std::vector<Item> temp; //!< dočasné položky (náhled při přesunu, měření)
 
+	~RezLayer() override;
+
 protected:
 	void drawMeOnly( CC_DRAW_CONTEXT& context ) override;
+
+private:
+	//! hotové textury textů (text + písmo + barva) – dřív se každý text při každém překreslení
+	//! (i jen pohybu kříže) znovu vykreslil do obrázku a nahrál do grafické karty
+	struct TexEntry
+	{
+		class QOpenGLTexture* tex = nullptr;
+		int w = 0;
+		int h = 0;
+		int descent = 0;
+		unsigned lastFrame = 0;
+	};
+	QHash<QString, TexEntry> m_texCache;
+	//! velikost písma podle výšky textu v pixelech (klíč = px × 8) → pixelSize, stretch
+	QHash<int, QPair<int, int>> m_fontCache;
+	QString m_baseFontKey;
+	class QOpenGLContext* m_ctx = nullptr;
+	unsigned m_frame = 0;
+	qint64 m_texPixels = 0; //!< součet pixelů textur v cache (limit paměti)
+	void clearTexCache( bool canDelete );
 };

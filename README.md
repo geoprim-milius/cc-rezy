@@ -215,4 +215,5 @@ Nakreslené čáry jsou v seznamu objektů pod mračnem ve skupině *Výkres (Ř
 a uloží se s projektem CloudCompare (.bin).
 
 ## Měření plynulosti (F12)
+Od v1.46 se texty a kóty v okně kresby neskládají při každém překreslení znovu (hotové obrázky textů se pamatují) – pohyb kříže by měl být plynulý. Řádek „popisky (texty, kóty)“ v měření ukazuje, kolik kreslení textů trvá.
 V okně kresby **F12** spustí měření (15 s, F12 = ukončit dřív): hýbejte myší tak, jak to seká. Pak se ukáže souhrn – počet pohybů myši a překreslení okna za sekundu a průměrný / nejdelší čas jednotlivých kroků (přichytávání, náhled, stavový řádek, vykreslení okna). Souhrn je i v konzoli CloudCompare a zkopírovaný ve schránce (Ctrl+V).
