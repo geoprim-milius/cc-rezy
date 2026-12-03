@@ -576,11 +576,6 @@ private:
 	CCVector2d m_hoverCand;               //!< bod pod kurzorem (kandidát na získání)
 	bool m_hoverValid = false;
 	class QTimer* m_hoverTimer = nullptr;
-	//! F12: měření plynulosti (počty a časy pohybu myši, překreslení okna…) → konzole + schránka
-	void togglePerfMeasure();
-	bool m_paintMeasuring = false;
-	class QElapsedTimer* m_perfWall = nullptr;
-	class QTimer* m_perfStop = nullptr;
 	bool m_cursorTracked = false;         //!< kurzor je na pomocné čáře
 	CCVector2d m_trackFrom;               //!< bod, od kterého vede pomocná čára
 	std::vector<std::pair<CCVector2d, CCVector2d>> m_trackLines; //!< (bod, směr) zobrazené pomocné čáry
