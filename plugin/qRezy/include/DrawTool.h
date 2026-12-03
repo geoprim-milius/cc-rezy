@@ -739,10 +739,11 @@ private:
 	double m_roomArea = -1.0;
 	std::vector<CCVector2d> m_roomPoly; //!< obrys místnosti klikaný po bodech (výměra)
 	bool m_roomPolyDone = false;        //!< obrys uzavřen, čeká se na pomocný řez
-	//! místo pomocného řezu si určí uživatel (popis místnosti, okno): 0 = nic, 1 = čeká se 1. bod, 2 = čeká se 2. bod
+	//! místo pomocného řezu si určí uživatel (popis místnosti, okno): 0 = nic, 1 = čeká se 1. bod, 2 = 2. bod, 3 = strana pohledu
 	int m_secPick = 0;
 	int m_secPickKind = 0;  //!< doorHeightWanted: 1 okno, 2 místnost
 	CCVector2d m_secPickA;  //!< 1. bod čáry řezu
+	CCVector2d m_secPickB;  //!< 2. bod čáry řezu (3. klik = strana pohledu)
 	CCVector2d m_secAutoA;  //!< automatický řez (Enter): konce a bod strany pohledu
 	CCVector2d m_secAutoB;
 	CCVector2d m_secAutoS;

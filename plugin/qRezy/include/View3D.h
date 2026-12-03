@@ -1,4 +1,5 @@
 #pragma once
+#include <QStringList>
 
 // Druhé okno: 3D náhled okolí místa, na které se klikne prostředním tlačítkem.
 // Zobrazuje zředěnou kopii mračna (originál může být jen v jednom 3D okně)
@@ -200,6 +201,13 @@ private:
 	class RezLayer* m_probeLayer = nullptr;
 	void probeNow();
 	std::vector<FloorMark> m_floorMarks;
+	//! pomocný řez: zaškrtávátka pater (čára podlahy patra), jejich skupina čar a pořadí jmen
+	class QVBoxLayout* m_storeyLay = nullptr;
+	std::vector<class QCheckBox*> m_storeyChecks;
+	QStringList m_storeyNames;
+	ccHObject* m_storeyGroup = nullptr;
+	void rebuildStoreyChecks();
+	void updateStoreyLines();
 	void updateFloorMarks();
 	class QPushButton* m_backBtn = nullptr;
 	class ccPolyline* m_measPoly = nullptr;

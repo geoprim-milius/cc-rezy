@@ -29,6 +29,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QColor>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QKeyEvent>
@@ -479,6 +480,15 @@ View3D::View3D( ccMainAppInterface* app, QWidget* parent, bool auxOnly )
 			b->setSizePolicy( QSizePolicy::Expanding, QSizePolicy::Fixed );
 			modeLay->addWidget( b );
 		}
+		// podlahy pater: zaškrtnuté patro = barevná čára ve výšce podlahy patra (zelená zůstává pro Def. podlahy)
+		auto* stLab = new QLabel( QStringLiteral( "Patra:" ) );
+		stLab->setToolTip( QStringLiteral( "Zaškrtnuté patro = vodorovná čára ve výšce podlahy patra (přízemí ±0,000), barva podle zaškrtávátka" ) );
+		modeLay->addSpacing( 6 );
+		modeLay->addWidget( stLab );
+		m_storeyLay = new QVBoxLayout;
+		m_storeyLay->setContentsMargins( 0, 0, 0, 0 );
+		m_storeyLay->setSpacing( 0 );
+		modeLay->addLayout( m_storeyLay );
 		modeLay->addStretch( 1 );
 		wl->addStretch( 1 );
 		auto* manual = new QCheckBox( QStringLiteral( "ručně" ) );
@@ -1349,6 +1359,7 @@ void View3D::auxSection( const CCVector3d& A, const CCVector3d& B, const CCVecto
 	}
 	m_floorPick = false;
 	updateFloor(); // definovaná podlaha platí i pro další pomocný řez
+	updateStoreyLines();
 	if ( m_writeRow )
 	{
 		m_writeRow->setVisible( true );
@@ -1383,6 +1394,7 @@ void View3D::leaveAux( bool refocus )
 	m_mp.clear();
 	updateCross( QPoint(), false );
 	clearMeasure();
+	updateStoreyLines(); // čáry pater jen v pomocném řezu
 	m_backBtn->setVisible( false );
 	if ( m_depthBtns )
 	{
@@ -1525,6 +1537,119 @@ void View3D::setFloorMarks( const std::vector<FloorMark>& marks )
 {
 	m_floorMarks = marks;
 	updateFloorMarks();
+	rebuildStoreyChecks();
+}
+
+namespace
+{
+	// barvy čar podlah pater (ne zelená – ta je Def. podlahy)
+	const QColor StoreyColors[] = { QColor( 255, 140, 0 ), QColor( 0, 190, 255 ), QColor( 230, 60, 200 ), QColor( 240, 220, 0 ), QColor( 90, 110, 255 ), QColor( 230, 60, 60 ) };
+	QColor storeyColor( size_t i ) { return StoreyColors[i % ( sizeof( StoreyColors ) / sizeof( StoreyColors[0] ) )]; }
+}
+
+void View3D::rebuildStoreyChecks()
+{
+	if ( !m_storeyLay )
+	{
+		return;
+	}
+	QStringList names;
+	for ( const FloorMark& f : m_floorMarks )
+	{
+		names << f.name;
+	}
+	if ( names == m_storeyNames && m_storeyChecks.size() == static_cast<size_t>( names.size() ) )
+	{
+		updateStoreyLines(); // výšky se mohly změnit
+		return;
+	}
+	m_storeyNames = names;
+	for ( QCheckBox* cb : m_storeyChecks )
+	{
+		delete cb;
+	}
+	m_storeyChecks.clear();
+	const QStringList on = QSettings().value( QStringLiteral( "qRezy/auxStoreys" ) ).toStringList();
+	for ( int i = 0; i < names.size(); ++i )
+	{
+		auto* cb = new QCheckBox( names[i] );
+		const QColor col = storeyColor( static_cast<size_t>( i ) );
+		cb->setStyleSheet( QStringLiteral( "QCheckBox { color: %1; font-weight: bold; }" ).arg( col.name() ) );
+		cb->setToolTip( QStringLiteral( "Čára podlahy patra %1" ).arg( names[i] ) );
+		cb->setFocusPolicy( Qt::NoFocus );
+		cb->setChecked( on.contains( names[i] ) );
+		connect( cb, &QCheckBox::toggled, this, [this]()
+		{
+			QStringList sel = QSettings().value( QStringLiteral( "qRezy/auxStoreys" ) ).toStringList();
+			for ( size_t k = 0; k < m_storeyChecks.size() && k < static_cast<size_t>( m_storeyNames.size() ); ++k )
+			{
+				const QString& n = m_storeyNames[static_cast<int>( k )];
+				sel.removeAll( n );
+				if ( m_storeyChecks[k]->isChecked() )
+				{
+					sel << n;
+				}
+			}
+			QSettings().setValue( QStringLiteral( "qRezy/auxStoreys" ), sel );
+			updateStoreyLines();
+		} );
+		m_storeyLay->addWidget( cb );
+		m_storeyChecks.push_back( cb );
+	}
+	updateStoreyLines();
+}
+
+void View3D::updateStoreyLines()
+{
+	if ( !m_win )
+	{
+		return;
+	}
+	if ( m_storeyGroup )
+	{
+		m_win->removeFromOwnDB( m_storeyGroup );
+		delete m_storeyGroup;
+		m_storeyGroup = nullptr;
+	}
+	if ( !m_aux || !m_clone )
+	{
+		winRedraw();
+		return;
+	}
+	const double sc = m_scale;
+	const CCVector3d F = m_auxN * ( 2.0 * sc ); // před mračnem
+	for ( size_t i = 0; i < m_storeyChecks.size() && i < m_floorMarks.size(); ++i )
+	{
+		if ( !m_storeyChecks[i]->isChecked() )
+		{
+			continue;
+		}
+		const double zL = m_clone->toLocal3d( CCVector3d( 0, 0, m_floorMarks[i].zG ) ).z;
+		const CCVector3d A0( m_auxA.x, m_auxA.y, zL );
+		auto* verts = new ccPointCloud( "v" );
+		verts->reserve( 2 );
+		verts->addPoint( ( A0 - m_auxU * ( 0.3 * sc ) + F ).toFloat() );
+		verts->addPoint( ( A0 + m_auxU * ( m_auxLen + 0.3 * sc ) + F ).toFloat() );
+		verts->setEnabled( false );
+		auto* line = new ccPolyline( verts );
+		line->addChild( verts );
+		line->addPointIndex( 0, 2 );
+		const QColor col = storeyColor( i );
+		line->setColor( ccColor::Rgb( static_cast<unsigned char>( col.red() ), static_cast<unsigned char>( col.green() ), static_cast<unsigned char>( col.blue() ) ) );
+		line->showColors( true );
+		line->setWidth( 2 );
+		if ( !m_storeyGroup )
+		{
+			m_storeyGroup = new ccHObject( "storeys" );
+		}
+		m_storeyGroup->addChild( line );
+	}
+	if ( m_storeyGroup )
+	{
+		m_storeyGroup->setDisplay_recursive( m_win );
+		m_win->addToOwnDB( m_storeyGroup );
+	}
+	winRedraw();
 }
 
 void View3D::updateFloorMarks()
