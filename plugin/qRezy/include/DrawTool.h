@@ -388,10 +388,24 @@ public:
 	int snapMask() const { return m_snapMask; }
 	void setSnapOn( bool on );
 	bool snapOn() const { return m_snapOn; }
+	//! rychlé kreslení čar: čáry výkresu kreslí vrstva Řezů (obrázek okna), ne CloudCompare ve 3D průchodu
+	//! → po nakreslení / úpravě čáry se nepřekresluje mračno. qRezy/lineLayer, Ctrl+F12
+	void setLineLayer( bool on );
+	bool lineLayer() const { return m_lineLayerOn; }
 Q_SIGNALS:
 	void snapOnChanged( bool on );
 private:
 	int m_snapMask = SnapAll;
+	bool m_lineLayerOn = true;
+	class ccGLWindowInterface* m_parkWin = nullptr; //!< neviditelné okno, ke kterému se čáry přiřadí (CC je pak nekreslí)
+	class QWidget* m_parkWidget = nullptr;
+	bool lineLayerActive() const { return m_lineLayerOn && m_win && m_layer; }
+	void parkLines();   //!< čáry skupiny výkresu přiřadit odstavnému oknu
+	void unparkLines(); //!< čáry vrátit oknu kreslení (CloudCompare je kreslí jako dřív)
+	void prepareNewLine( ccPolyline* poly ); //!< nová čára: rovnou odstavné okno (addToDB pak nemaže 3D vrstvu)
+Q_SIGNALS:
+	void lineLayerChanged( bool on );
+private:
 	bool m_snapOn = true;
 	enum SegKind
 	{

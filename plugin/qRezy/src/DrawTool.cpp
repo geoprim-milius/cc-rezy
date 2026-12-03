@@ -395,6 +395,7 @@ DrawTool::DrawTool( ccMainAppInterface* app, QObject* parent )
 	m_heightFmt = st.value( QStringLiteral( "qRezy/ptHeightFmt" ), 0 ).toInt();
 	m_snapMask = st.value( QStringLiteral( "qRezy/snapMask" ), int( SnapAll ) ).toInt() & SnapAll;
 	m_snapOn = st.value( QStringLiteral( "qRezy/snapOn" ), true ).toBool();
+	m_lineLayerOn = st.value( QStringLiteral( "qRezy/lineLayer" ), true ).toBool();
 	m_category = Drawing::layerIdAt( 0 );
 }
 
@@ -418,6 +419,10 @@ void DrawTool::setCloud( ccGenericPointCloud* cloud )
 	if ( !cloud )
 	{
 		return;
+	}
+	if ( m_win && m_cloudID != cloud->getUniqueID() )
+	{
+		unparkLines(); // jiné mračno = jiná skupina výkresu
 	}
 	m_cloudID = cloud->getUniqueID();
 	m_shift = cloud->getGlobalShift();
@@ -473,6 +478,7 @@ bool DrawTool::start( ccGenericPointCloud* cloud )
 	m_layer = new RezLayer;
 	m_layer->setDisplay( m_win );
 	m_win->addToOwnDB( m_layer );
+	m_layer->linesGroup = [this]() { return drawingGroup( false ); };
 
 	drawingGroup( true );
 	updateLineVisibility();
@@ -567,6 +573,7 @@ void DrawTool::stop()
 	{
 		m_winObject->removeEventFilter( this );
 	}
+	unparkLines();
 	clearOverlayPool();
 	if ( m_layer )
 	{
@@ -1980,6 +1987,7 @@ ccPolyline* DrawTool::addPolyline( const std::vector<CCVector2d>& pts, int cat, 
 	poly->setMetaData( "qRezy.fz", m_frame.N.z * m_frame.back );
 
 	group->addChild( poly );
+	prepareNewLine( poly );
 	m_app->addToDB( poly, false, false, false, false );
 	if ( undo )
 	{
@@ -2118,6 +2126,7 @@ void DrawTool::undo()
 				if ( ccHObject* group = drawingGroup( true ) )
 				{
 					group->addChild( a.poly );
+					prepareNewLine( a.poly );
 					m_app->addToDB( a.poly, false, false, false, false );
 				}
 				a.poly = nullptr;
@@ -5470,9 +5479,118 @@ void DrawTool::redraw3D()
 	if ( m_win )
 	{
 		refreshLayer();
+		if ( lineLayerActive() )
+		{
+			// čáry kreslí vrstva Řezů – mračno (3D vrstva CloudCompare) se kvůli čárám nepřekresluje
+			m_win->redraw( true, false );
+			return;
+		}
 		m_win->deprecate3DLayer(); // jinak se po Zpět / mazání může ukázat starý obraz
 		m_win->redraw( false, false );
 	}
+}
+
+void DrawTool::parkLines()
+{
+	if ( !lineLayerActive() )
+	{
+		if ( m_layer )
+		{
+			m_layer->linesDisplay = nullptr;
+		}
+		return;
+	}
+	if ( !m_parkWin && m_app )
+	{
+		m_app->createGLWindow( m_parkWin, m_parkWidget ); // nikdy se neukáže ani nekreslí
+	}
+	if ( !m_parkWin )
+	{
+		return;
+	}
+	m_layer->linesDisplay = m_parkWin;
+	ccHObject* group = drawingGroup( false );
+	if ( !group )
+	{
+		return;
+	}
+	bool fromMain = false;
+	for ( unsigned i = 0; i < group->getChildrenNumber(); ++i )
+	{
+		ccHObject* ch = group->getChild( i );
+		if ( !ch || !ch->isA( CC_TYPES::POLY_LINE ) || ch->getDisplay() == m_parkWin )
+		{
+			continue;
+		}
+		fromMain = fromMain || ch->getDisplay() == m_win;
+		ch->setDisplay( m_parkWin ); // jen čára – vrcholy (vypnuté) zůstávají
+	}
+	if ( fromMain )
+	{
+		m_win->deprecate3DLayer(); // jednou: čáry z obrázku 3D vrstvy CloudCompare pryč
+	}
+}
+
+void DrawTool::unparkLines()
+{
+	if ( !m_parkWin || !m_win )
+	{
+		return;
+	}
+	if ( m_layer )
+	{
+		m_layer->linesDisplay = nullptr;
+	}
+	ccHObject* group = drawingGroup( false );
+	if ( !group )
+	{
+		return;
+	}
+	bool any = false;
+	for ( unsigned i = 0; i < group->getChildrenNumber(); ++i )
+	{
+		ccHObject* ch = group->getChild( i );
+		if ( ch && ch->isA( CC_TYPES::POLY_LINE ) && ch->getDisplay() == m_parkWin )
+		{
+			ch->setDisplay( m_win );
+			any = true;
+		}
+	}
+	if ( any )
+	{
+		m_win->deprecate3DLayer();
+	}
+}
+
+void DrawTool::prepareNewLine( ccPolyline* poly )
+{
+	if ( poly && lineLayerActive() && m_parkWin )
+	{
+		poly->setDisplay( m_parkWin );
+	}
+}
+
+void DrawTool::setLineLayer( bool on )
+{
+	m_lineLayerOn = on;
+	QSettings().setValue( QStringLiteral( "qRezy/lineLayer" ), on );
+	if ( m_win )
+	{
+		if ( on )
+		{
+			refreshLayer(); // čáry přejdou do vrstvy Řezů
+		}
+		else
+		{
+			unparkLines();
+			refreshLayer();
+		}
+		m_win->deprecate3DLayer();
+		m_win->redraw( false, false );
+	}
+	m_flash = on ? QStringLiteral( "Rychlé kreslení čar ZAPNUTO (Ctrl+F12)" ) : QStringLiteral( "Rychlé kreslení čar VYPNUTO – čáry kreslí CloudCompare jako dřív (Ctrl+F12)" );
+	updateStatus();
+	Q_EMIT lineLayerChanged( on );
 }
 
 void DrawTool::keepCrossCursor()
@@ -6644,6 +6762,13 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 			if ( event->type() == QEvent::KeyPress )
 				setOrtho( !m_ortho );
 		}
+		else if ( k == Qt::Key_F12 && ctrl )
+		{
+			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
+			{
+				setLineLayer( !m_lineLayerOn ); // Ctrl+F12 = rychlé kreslení čar zap / vyp
+			}
+		}
 		else if ( k == Qt::Key_F12 && !ctrl )
 		{
 			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
@@ -7107,6 +7232,7 @@ ccPolyline* DrawTool::addText( const CCVector2d& P, const QString& text, UndoIte
 	poly->setMetaData( "qRezy.fy", m_frame.N.y * m_frame.back );
 	poly->setMetaData( "qRezy.fz", m_frame.N.z * m_frame.back );
 	group->addChild( poly );
+	prepareNewLine( poly );
 	m_app->addToDB( poly, false, false, false, false );
 	if ( undo )
 	{
@@ -9010,6 +9136,7 @@ void DrawTool::emitSelCategory()
 void DrawTool::refreshLayer()
 {
 	++m_drawVersion; // přichytávání: seznam úseček a bodů znovu
+	parkLines();
 	PerfScope perf_( "refreshLayer" );
 	if ( !m_layer )
 	{

@@ -1,5 +1,9 @@
 #include "RezLayer.h"
 #include "Perf.h"
+#include "RezLine.h"
+
+#include <ccPointCloud.h>
+#include <ccPolyline.h>
 
 #include <cmath>
 #ifndef M_PI
@@ -131,7 +135,101 @@ void RezLayer::drawTextCC( QOpenGLFunctions_2_1* gl, double cx, double cy, const
 	gl->glPopAttrib();
 }
 
-quint64 RezLayer::signature( const ccGLCameraParameters& cam, const QFont& base ) const
+std::vector<ccPolyline*> RezLayer::collectLines() const
+{
+	std::vector<ccPolyline*> out;
+	ccHObject* g = linesGroup ? linesGroup() : nullptr;
+	if ( !g || !linesDisplay )
+	{
+		return out;
+	}
+	for ( unsigned i = 0; i < g->getChildrenNumber(); ++i )
+	{
+		ccHObject* ch = g->getChild( i );
+		if ( !ch || !ch->isA( CC_TYPES::POLY_LINE ) || ch->getDisplay() != linesDisplay )
+		{
+			continue;
+		}
+		auto* p = static_cast<ccPolyline*>( ch );
+		// stejné podmínky jako ccHObject::draw + ccPolyline::drawMeOnly ve 3D průchodu
+		if ( !p->isEnabled() || !p->isVisible() || p->is2DMode() || p->size() < 2 )
+		{
+			continue;
+		}
+		out.push_back( p );
+	}
+	return out;
+}
+
+void RezLayer::drawLines( QOpenGLFunctions_2_1* gl, const ccGLCameraParameters& cam, const CC_DRAW_CONTEXT& context, const std::vector<ccPolyline*>& lines )
+{
+	if ( lines.empty() )
+	{
+		return;
+	}
+	// ve 2D průchodu nastavit 3D promítání okna a čáry nakreslit jako CloudCompare ve 3D průchodu
+	gl->glPushAttrib( GL_ENABLE_BIT | GL_LINE_BIT | GL_CURRENT_BIT );
+	gl->glDisable( GL_DEPTH_TEST );
+	gl->glDisable( GL_TEXTURE_2D );
+	gl->glDisable( GL_BLEND );
+	gl->glMatrixMode( GL_PROJECTION );
+	gl->glPushMatrix();
+	gl->glLoadMatrixd( cam.projectionMat.data() );
+	gl->glMatrixMode( GL_MODELVIEW );
+	gl->glPushMatrix();
+	gl->glLoadMatrixd( cam.modelViewMat.data() );
+	for ( ccPolyline* p : lines )
+	{
+		ccColor::Rgb c;
+		if ( p->isColorOverridden() )
+		{
+			const ccColor::Rgba& t = p->getTempColor();
+			c = ccColor::Rgb( t.r, t.g, t.b );
+		}
+		else if ( p->colorsShown() )
+		{
+			c = p->getColor();
+		}
+		else
+		{
+			c = ccColor::Rgb( context.pointsDefaultCol.r, context.pointsDefaultCol.g, context.pointsDefaultCol.b );
+		}
+		gl->glColor3ub( c.r, c.g, c.b );
+		const PointCoordinateType w = p->getWidth();
+		gl->glLineWidth( w != 0 ? static_cast<GLfloat>( w ) : 1.0f );
+		const auto* rl = dynamic_cast<const RezLine*>( p );
+		const bool dash = rl && rl->dashed();
+		if ( dash )
+		{
+			gl->glEnable( GL_LINE_STIPPLE );
+			gl->glLineStipple( RezLine::dashFactor(), 0x00FF );
+		}
+		gl->glBegin( GL_LINE_STRIP );
+		const unsigned n = p->size();
+		for ( unsigned i = 0; i < n; ++i )
+		{
+			const CCVector3* P = p->getPoint( i );
+			gl->glVertex3f( P->x, P->y, P->z );
+		}
+		if ( p->isClosed() )
+		{
+			const CCVector3* P = p->getPoint( 0 );
+			gl->glVertex3f( P->x, P->y, P->z );
+		}
+		gl->glEnd();
+		if ( dash )
+		{
+			gl->glDisable( GL_LINE_STIPPLE );
+		}
+	}
+	gl->glMatrixMode( GL_PROJECTION );
+	gl->glPopMatrix();
+	gl->glMatrixMode( GL_MODELVIEW );
+	gl->glPopMatrix();
+	gl->glPopAttrib();
+}
+
+quint64 RezLayer::signature( const ccGLCameraParameters& cam, const QFont& base, const std::vector<ccPolyline*>& lines ) const
 {
 	// otisk pohledu a položek: změní se při posunu / přiblížení / změně kresby, ne při pohybu kříže
 	quint64 h = 1469598103934665603ULL;
@@ -171,6 +269,39 @@ quint64 RezLayer::signature( const ccGLCameraParameters& cam, const QFont& base 
 			mix( s.u, 3 * sizeof( double ) );
 		}
 	}
+	mixU( lines.size() );
+	mixU( static_cast<quint64>( RezLine::dashFactor() ) );
+	for ( ccPolyline* p : lines )
+	{
+		const void* pp = p;
+		mix( &pp, sizeof( pp ) );
+		const ccColor::Rgb col = p->getColor();
+		const ccColor::Rgba tc = p->getTempColor();
+		mixU( ( quint64( col.r ) << 16 ) | ( quint64( col.g ) << 8 ) | col.b );
+		mixU( ( quint64( tc.r ) << 24 ) | ( quint64( tc.g ) << 16 ) | ( quint64( tc.b ) << 8 ) | ( p->isColorOverridden() ? 1u : 0u ) );
+		const auto* rl = dynamic_cast<const RezLine*>( p );
+		mixU( ( p->colorsShown() ? 1u : 0u ) | ( p->isClosed() ? 2u : 0u ) | ( rl && rl->dashed() ? 4u : 0u ) );
+		const PointCoordinateType w = p->getWidth();
+		mix( &w, sizeof( w ) );
+		const unsigned n = p->size();
+		mixU( n );
+		// souřadnice vrcholů (posun konce, úprava čáry) – rychlý otisk celého pole vrcholů
+		if ( auto* pc = dynamic_cast<ccPointCloud*>( p->getAssociatedCloud() ) )
+		{
+			if ( pc->size() > 0 )
+			{
+				mixU( qHashBits( pc->getPoint( 0 ), static_cast<size_t>( pc->size() ) * sizeof( CCVector3 ) ) );
+				mixU( pc->size() );
+			}
+		}
+		else
+		{
+			for ( unsigned i = 0; i < n; ++i )
+			{
+				mix( p->getPoint( i )->u, sizeof( CCVector3 ) );
+			}
+		}
+	}
 	return h == 0 ? 1 : h;
 }
 
@@ -180,7 +311,12 @@ void RezLayer::drawMeOnly( CC_DRAW_CONTEXT& context )
 	{
 		PerfStats::add( "3D průchod (mračno, čáry)", 0.0 ); // měření F12: kolikrát se kreslilo i mračno a čáry
 	}
-	if ( !MACRO_Draw2D( context ) || !MACRO_Foreground( context ) || !context.display || ( items.empty() && temp.empty() ) )
+	if ( !MACRO_Draw2D( context ) || !MACRO_Foreground( context ) || !context.display )
+	{
+		return;
+	}
+	const std::vector<ccPolyline*> lines = collectLines();
+	if ( items.empty() && temp.empty() && lines.empty() )
 	{
 		return;
 	}
@@ -214,7 +350,7 @@ void RezLayer::drawMeOnly( CC_DRAW_CONTEXT& context )
 	bool itemsDone = false;
 	const int W = cam.viewport[2];
 	const int H = cam.viewport[3];
-	if ( !items.empty() && cacheEnabled() && !m_fboFailed && W > 0 && H > 0 )
+	if ( ( !items.empty() || !lines.empty() ) && cacheEnabled() && !m_fboFailed && W > 0 && H > 0 )
 	{
 		// celá vrstva (items) do obrázku okna; znovu jen při změně pohledu nebo kresby
 		QOpenGLFunctions* f = ctx->functions();
@@ -232,7 +368,7 @@ void RezLayer::drawMeOnly( CC_DRAW_CONTEXT& context )
 		}
 		if ( m_fbo )
 		{
-			const quint64 sig = signature( cam, base );
+			const quint64 sig = signature( cam, base, lines );
 			if ( sig != m_fboSig )
 			{
 				PerfScope perfB_( "popisky – nové vykreslení" );
@@ -246,6 +382,7 @@ void RezLayer::drawMeOnly( CC_DRAW_CONTEXT& context )
 				gl->glDisable( GL_DEPTH_TEST );
 				gl->glClearColor( 0.f, 0.f, 0.f, 0.f );
 				gl->glClear( GL_COLOR_BUFFER_BIT );
+				drawLines( gl, cam, context, lines );
 				for ( const Item& it : items )
 				{
 					drawItem( gl, cam, base, it );
@@ -279,6 +416,7 @@ void RezLayer::drawMeOnly( CC_DRAW_CONTEXT& context )
 	}
 	if ( !itemsDone )
 	{
+		drawLines( gl, cam, context, lines );
 		for ( const Item& it : items )
 		{
 			drawItem( gl, cam, base, it );

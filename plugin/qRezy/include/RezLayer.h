@@ -10,12 +10,14 @@
 #include <QHash>
 #include <QString>
 
+#include <functional>
 #include <vector>
 
 class QOpenGLContext;
 class QOpenGLFramebufferObject;
 class QOpenGLFunctions_2_1;
 class QOpenGLTexture;
+class ccPolyline;
 
 class RezLayer : public ccHObject
 {
@@ -50,6 +52,11 @@ public:
 	std::vector<Item> items;
 
 	std::vector<Item> temp; //!< dočasné položky (náhled při přesunu, měření)
+
+	//! čáry výkresu kreslené touto vrstvou místo CloudCompare (rychlé kreslení čar): skupina výkresu
+	//! a „odstavné“ okno, ke kterému jsou čáry přiřazené (CloudCompare je proto ve 3D průchodu nekreslí)
+	std::function<ccHObject*()> linesGroup;
+	const ccGenericGLDisplay* linesDisplay = nullptr;
 
 	~RezLayer() override;
 
@@ -88,7 +95,10 @@ private:
 	void drawItem( QOpenGLFunctions_2_1* gl, const ccGLCameraParameters& cam, const QFont& base, const Item& it );
 	//! text jako displayText CloudCompare (x, y v pixelech okna zdola, zarovnání vlevo dole), z cache
 	void drawTextCC( QOpenGLFunctions_2_1* gl, double cx, double cy, const QString& text, const QFont& f, const ccColor::Rgb& col, int x, int y, float bkAlpha );
-	quint64 signature( const ccGLCameraParameters& cam, const QFont& base ) const;
+	quint64 signature( const ccGLCameraParameters& cam, const QFont& base, const std::vector<ccPolyline*>& lines ) const;
+	std::vector<ccPolyline*> collectLines() const;
+	//! čáry stejně jako ccPolyline::drawMeOnly ve 3D průchodu (barva, tloušťka, čárkování zakrytých)
+	void drawLines( QOpenGLFunctions_2_1* gl, const ccGLCameraParameters& cam, const CC_DRAW_CONTEXT& context, const std::vector<ccPolyline*>& lines );
 
 public:
 	//! vypnout / zapnout ukládání vrstvy do obrázku okna (Shift+F12, pro případ potíží s grafikou)

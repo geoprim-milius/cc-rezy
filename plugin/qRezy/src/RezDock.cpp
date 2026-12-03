@@ -1811,6 +1811,11 @@ void RezDock::buildToolbar()
 			m_draw->refreshDisplay(); // 3D náhled se překreslí při další změně pohledu
 		} );
 		v1.widget( dash );
+		QAction* fastLines = mkAct( "draw", QStringLiteral( "Rychlé kreslení čar" ), QStringLiteral( "Čáry výkresu kreslí vrstva Řezů (jako popisky) – po nakreslení nebo úpravě čáry se nepřekresluje mračno. Vypnuto = čáry kreslí CloudCompare jako dřív (pro porovnání, kdyby se něco kreslilo jinak). Ctrl+F12" ), true );
+		fastLines->setChecked( m_draw->lineLayer() );
+		connect( fastLines, &QAction::toggled, this, [this]( bool on ) { if ( on != m_draw->lineLayer() ) m_draw->setLineLayer( on ); focusView(); } );
+		connect( m_draw, &DrawTool::lineLayerChanged, fastLines, [fastLines]( bool on ) { const QSignalBlocker b( fastLines ); fastLines->setChecked( on ); } );
+		v1.addSmall( fastLines, QStringLiteral( "Ctrl+F12" ) );
 		RibbonColumn v2 = vg.column();
 		v2.addSmall( m_bgDarkAct );
 		v2.addSmall( m_bgLightAct );
