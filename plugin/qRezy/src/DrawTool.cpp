@@ -1214,7 +1214,7 @@ CCVector2d DrawTool::snapPointMasked( const QPoint& pos, SnapType& type, int mas
 
 	if ( !on )
 	{
-		return P; // přichytávání vypnuté (F3) – trasování a Ortho platí dál
+		return P; // přichytávání vypnuté (F9) – trasování a Ortho platí dál
 	}
 	const double tol = SnapPixels * pixelSize();
 	// nastavení přichytávání: které čáry (kóty, reference, vodicí, úrovně místností) se berou
@@ -6748,19 +6748,33 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 			if ( event->type() == QEvent::KeyPress )
 				undo();
 		}
-		else if ( k >= Qt::Key_F1 && k <= Qt::Key_F5 && !ctrl )
+		else if ( k >= Qt::Key_F1 && k <= Qt::Key_F7 && !ctrl )
 		{
 			if ( event->type() == QEvent::KeyPress )
 			{
-				const int id = Drawing::layerIdAt( k - Qt::Key_F1 );
+				const int id = Drawing::layerIdForKey( k - Qt::Key_F1 );
 				if ( id >= 0 )
 					setCategory( id );
 			}
 		}
-		else if ( k == Qt::Key_F6 && !ctrl )
+		else if ( plain && k == Qt::Key_Z )
 		{
-			if ( event->type() == QEvent::KeyPress )
-				setHidden( !m_hidden );
+			if ( event->type() == QEvent::KeyPress && !e->isAutoRepeat() )
+				setHidden( !m_hidden ); // Z = zakrytá čára
+		}
+		else if ( k == Qt::Key_F9 && !ctrl )
+		{
+			if ( event->type() == QEvent::KeyPress && !e->isAutoRepeat() )
+				setSnapOn( !m_snapOn ); // F9 = přichytávání zap / vyp
+		}
+		else if ( plain && k == Qt::Key_W )
+		{
+			if ( event->type() == QEvent::KeyPress && !e->isAutoRepeat() )
+			{
+				setSnapMask( m_snapMask ^ SnapOnLine ); // W = přichytávání na čáru zap / vyp
+				m_flash = ( m_snapMask & SnapOnLine ) ? QStringLiteral( "Přichytávání na čáru ZAPNUTO (W)" ) : QStringLiteral( "Přichytávání na čáru VYPNUTO (W)" );
+				updateStatus();
+			}
 		}
 		else if ( k == Qt::Key_F8 && !ctrl )
 		{
@@ -6865,13 +6879,6 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 		{
 			if ( event->type() == QEvent::KeyPress )
 				setMode( Mode::Door );
-		}
-		else if ( k == Qt::Key_F3 && !ctrl )
-		{
-			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
-			{
-				setSnapOn( !m_snapOn ); // F3 = přichytávání zap / vyp
-			}
 		}
 		else if ( plain && k == Qt::Key_B )
 		{
@@ -10387,17 +10394,56 @@ void DrawTool::setSnapMask( int mask )
 	QSettings().setValue( QStringLiteral( "qRezy/snapMask" ), m_snapMask );
 	updateTip();
 	redrawOverlay();
+	Q_EMIT snapMaskChanged( m_snapMask );
 }
 
 void DrawTool::setSnapOn( bool on )
 {
 	m_snapOn = on;
 	QSettings().setValue( QStringLiteral( "qRezy/snapOn" ), on );
-	m_flash = on ? QStringLiteral( "Přichytávání ZAPNUTO (F3)" ) : QStringLiteral( "Přichytávání VYPNUTO (F3) – trasování a Ortho platí dál" );
+	m_flash = on ? QStringLiteral( "Přichytávání ZAPNUTO (F9)" ) : QStringLiteral( "Přichytávání VYPNUTO (F9) – trasování a Ortho platí dál" );
 	updateStatus();
 	updateTip();
 	redrawOverlay();
 	Q_EMIT snapOnChanged( on );
+}
+
+void DrawTool::testOffset()
+{
+	// samotest Rovnoběžky: zdrojová čára ZDI, v panelu OKNA → kopie musí být ZDI
+	const int zdi = Drawing::layerIdForKey( 0 );
+	const int okna = Drawing::layerIdForKey( 3 );
+	setMode( Mode::Line );
+	UndoItem u0;
+	ccPolyline* src = addLine( CCVector2d( 2.0, 2.0 ) * m_scale, CCVector2d( 8.0, 2.0 ) * m_scale, zdi, false, &u0 );
+	pushUndo( std::move( u0 ) );
+	setCategory( okna );
+	setHidden( true );
+	auto report = [this]( const char* tag )
+	{
+		ccHObject* g = drawingGroup( false );
+		ccHObject* last = g && g->getChildrenNumber() ? g->getChild( g->getChildrenNumber() - 1 ) : nullptr;
+		if ( last )
+		{
+			auto* p = static_cast<ccPolyline*>( last );
+			fprintf( stderr, "[testOffset] %s: posledni cat=%d hidden=%d barva=%d,%d,%d nazev=%s\n", tag, last->getMetaData( Drawing::MetaCategory ).toInt(),
+			         last->getMetaData( Drawing::MetaHidden ).toBool() ? 1 : 0, p->getColor().r, p->getColor().g, p->getColor().b, qPrintable( last->getName() ) );
+		}
+	};
+	fprintf( stderr, "[testOffset] zdi=%d okna=%d src cat=%d\n", zdi, okna, src ? src->getMetaData( Drawing::MetaCategory ).toInt() : -1 );
+	setMode( Mode::Offset );
+	select( src );
+	m_step = 1;
+	m_hasCursor = true;
+	m_cursor = CCVector2d( 4.0, 3.0 ) * m_scale;
+	onTypedValue( 0.5 );
+	report( "typed" );
+	if ( QWidget* w = m_win ? m_win->asWidget() : nullptr )
+	{
+		onDataPoint( QPoint( w->width() / 2, w->height() / 3 ) );
+		report( "klik" );
+	}
+	fflush( stderr );
 }
 
 void DrawTool::testFill( int n )

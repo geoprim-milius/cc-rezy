@@ -21,6 +21,7 @@ public:
 
 private:
 	void showDock();
+	void restoreLayoutIfEmpty();
 
 	QAction* m_action = nullptr;
 	RezDock* m_dock = nullptr;

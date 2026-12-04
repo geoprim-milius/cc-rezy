@@ -39,6 +39,8 @@ namespace Drawing
 	const Layer* layerById( int id );
 	//! id hladiny na pozici (F1 = 0); -1 = není
 	int layerIdAt( int index );
+	//! hladina pro klávesu F1–F7 (index 0–6): ZDI, ZDI_SLABE, PREKLADY, OKNA, HRANA_NAD_ŘEZEM, DVERE, KOMUNIKACE podle názvu, jinak podle pořadí
+	int layerIdForKey( int index );
 	int layerIndex( int id );
 	int newLayerId();
 

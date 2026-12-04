@@ -48,6 +48,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QMainWindow>
+#include <QStatusBar>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -72,6 +73,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
+#include <QPointer>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -232,7 +235,7 @@ RezDock::RezDock( ccMainAppInterface* app, QWidget* parent )
 			m_toolGroup->setExclusive( true );
 		}
 	} );
-	connect( m_draw, &DrawTool::rotateViewRequested, this, [this]( double a ) { m_viewAngle = a; topView(); focusView(); } );
+	connect( m_draw, &DrawTool::rotateViewRequested, this, [this]( double a ) { m_viewAngle = a; topView(); storeState( true ); focusView(); } ); // natočení hned do projektu (i při uložení přes CC)
 	connect( m_draw, &DrawTool::show3DRequested, this, [this]( double x, double y, double z ) { m_draw->clearPin(); show3DAt( x, y, z, true ); } );
 	connect( m_draw, &DrawTool::sectionDefined, this, &RezDock::createSection );
 	connect( m_draw, &DrawTool::thicknessWheel, this, &RezDock::thicknessStep );
@@ -811,73 +814,11 @@ void RezDock::buildToolPalette( const std::vector<std::pair<QString, std::vector
 			m_offsetSpin->setFixedWidth( 76 );
 			lay->addWidget( m_offsetSpin, 0, Qt::AlignHCenter );
 		}
-		if ( first )
-		{
-			// přichytávání pod Manipulací: klik = zap / vyp (F3), šipka = na co se chytat (trasování to neomezuje)
-			auto* st = new QLabel( QStringLiteral( "Přichytávání" ) );
-			QFont sf = st->font();
-			sf.setBold( true );
-			sf.setPointSizeF( std::max( 7.0, sf.pointSizeF() - 1.0 ) );
-			st->setFont( sf );
-			st->setAlignment( Qt::AlignHCenter );
-			lay->addSpacing( 6 );
-			lay->addWidget( st );
-			auto* snapBtn = new QToolButton;
-			QAction* snapAct = mkAct( "snap", QStringLiteral( "Přichytávání" ), QStringLiteral( "Přichytávání kurzoru zapnout / vypnout (F3); šipka = na co se chytat. Trasování (F11) se tím neomezuje." ), true );
-			snapAct->setChecked( m_draw->snapOn() );
-			connect( snapAct, &QAction::toggled, this, [this]( bool on ) { if ( on != m_draw->snapOn() ) m_draw->setSnapOn( on ); focusView(); } );
-			connect( m_draw, &DrawTool::snapOnChanged, snapAct, [snapAct]( bool on ) { const QSignalBlocker b( snapAct ); snapAct->setChecked( on ); } );
-			snapBtn->setDefaultAction( snapAct );
-			snapBtn->setAutoRaise( true );
-			snapBtn->setIconSize( QSize( 26, 26 ) );
-			snapBtn->setToolButtonStyle( Qt::ToolButtonIconOnly );
-			snapBtn->setPopupMode( QToolButton::MenuButtonPopup );
-			snapBtn->setToolTip( QStringLiteral( "Přichytávání (F3) – šipka: na co se chytat" ) );
-			auto* menu = new QMenu( snapBtn );
-			const std::vector<std::pair<int, QString>> kinds = {
-				{ DrawTool::SnapEnd, QStringLiteral( "Konce" ) },
-				{ DrawTool::SnapMid, QStringLiteral( "Středy (i oblouků)" ) },
-				{ DrawTool::SnapInt, QStringLiteral( "Průsečíky" ) },
-				{ DrawTool::SnapOnLine, QStringLiteral( "Na čáře" ) },
-				{ DrawTool::SnapPoints, QStringLiteral( "Změřené body" ) },
-				{ DrawTool::SnapDims, QStringLiteral( "Kóty (vynášecí a kótovací čáry)" ) },
-				{ DrawTool::SnapRef, QStringLiteral( "Reference (referenční patro, promítnutý půdorys)" ) },
-				{ DrawTool::SnapGuides, QStringLiteral( "Vodicí čáry" ) },
-				{ DrawTool::SnapRoomLevels, QStringLiteral( "Úrovně podlah a stropů místností" ) },
-			};
-			for ( const auto& kd : kinds )
-			{
-				QAction* a = menu->addAction( kd.second );
-				a->setCheckable( true );
-				a->setChecked( m_draw->snapMask() & kd.first );
-				const int bit = kd.first;
-				connect( a, &QAction::toggled, this, [this, bit]( bool on )
-				{
-					const int m = m_draw->snapMask();
-					m_draw->setSnapMask( on ? ( m | bit ) : ( m & ~bit ) );
-				} );
-			}
-			menu->addSeparator();
-			QAction* allOn = menu->addAction( QStringLiteral( "Zapnout vše" ) );
-			connect( allOn, &QAction::triggered, this, [this, menu]()
-			{
-				m_draw->setSnapMask( DrawTool::SnapAll );
-				for ( QAction* a : menu->actions() )
-				{
-					if ( a->isCheckable() )
-					{
-						const QSignalBlocker b( a );
-						a->setChecked( true );
-					}
-				}
-			} );
-			snapBtn->setMenu( menu );
-			lay->addWidget( snapBtn, 0, Qt::AlignHCenter );
-		}
 		first = false;
 	}
 	lay->addStretch( 1 );
 	m_palette->addWidget( w );
+	buildSnapBar();
 	// svislý pruh vlevo přes celou výšku (vedle svislého panelu CloudCompare)
 	mw->addToolBarBreak( Qt::LeftToolBarArea ); // vlastní sloupec vedle panelu CloudCompare
 	mw->addToolBar( Qt::LeftToolBarArea, m_palette );
@@ -890,6 +831,85 @@ QAction* RezDock::mkAct( const char* icon, const QString& label, const QString& 
 	a->setCheckable( checkable );
 	m_iconActs.push_back( { a, QString::fromLatin1( icon ) } );
 	return a;
+}
+
+void RezDock::buildSnapBar()
+{
+	// spodní lišta ve stavovém řádku CloudCompare (jako v AutoCADu): přichytávání + šipka (na co se chytat), Ortho, Trasování;
+	// ukazuje se jen při kreslení
+	auto* mw = qobject_cast<QMainWindow*>( parentWidget() );
+	if ( !mw || m_snapBar )
+	{
+		return;
+	}
+	m_snapBar = new QWidget;
+	m_snapBar->setObjectName( QStringLiteral( "qRezySnapBar" ) );
+	auto* h = new QHBoxLayout( m_snapBar );
+	h->setContentsMargins( 4, 0, 4, 0 );
+	h->setSpacing( 2 );
+	auto mkBtn = [this, h]( QAction* act, const QString& tip )
+	{
+		auto* b = new QToolButton( m_snapBar );
+		b->setDefaultAction( act );
+		b->setAutoRaise( true );
+		b->setIconSize( QSize( 18, 18 ) );
+		b->setToolButtonStyle( Qt::ToolButtonTextBesideIcon );
+		b->setToolTip( tip );
+		h->addWidget( b );
+		return b;
+	};
+
+	QAction* snapAct = mkAct( "snap", QStringLiteral( "Přichytávání" ), QStringLiteral( "Přichytávání kurzoru zapnout / vypnout (F9); šipka = na co se chytat. Trasování (F11) se tím neomezuje." ), true );
+	snapAct->setChecked( m_draw->snapOn() );
+	connect( snapAct, &QAction::toggled, this, [this]( bool on ) { if ( on != m_draw->snapOn() ) m_draw->setSnapOn( on ); focusView(); } );
+	connect( m_draw, &DrawTool::snapOnChanged, snapAct, [snapAct]( bool on ) { const QSignalBlocker b( snapAct ); snapAct->setChecked( on ); } );
+	QToolButton* snapBtn = mkBtn( snapAct, QStringLiteral( "Přichytávání (F9) – šipka: na co se chytat; W = na čáru zap / vyp" ) );
+	snapBtn->setPopupMode( QToolButton::MenuButtonPopup );
+	auto* menu = new QMenu( snapBtn );
+	const std::vector<std::pair<int, QString>> kinds = {
+		{ DrawTool::SnapEnd, QStringLiteral( "Konce" ) },
+		{ DrawTool::SnapMid, QStringLiteral( "Středy (i oblouků)" ) },
+		{ DrawTool::SnapInt, QStringLiteral( "Průsečíky" ) },
+		{ DrawTool::SnapOnLine, QStringLiteral( "Na čáře  (W)" ) },
+		{ DrawTool::SnapPoints, QStringLiteral( "Změřené body" ) },
+		{ DrawTool::SnapDims, QStringLiteral( "Kóty (vynášecí a kótovací čáry)" ) },
+		{ DrawTool::SnapRef, QStringLiteral( "Reference (referenční patro, promítnutý půdorys)" ) },
+		{ DrawTool::SnapGuides, QStringLiteral( "Vodicí čáry" ) },
+		{ DrawTool::SnapRoomLevels, QStringLiteral( "Úrovně podlah a stropů místností" ) },
+	};
+	std::vector<std::pair<int, QAction*>> kindActs;
+	for ( const auto& kd : kinds )
+	{
+		QAction* a = menu->addAction( kd.second );
+		a->setCheckable( true );
+		a->setChecked( m_draw->snapMask() & kd.first );
+		const int bit = kd.first;
+		connect( a, &QAction::toggled, this, [this, bit]( bool on )
+		{
+			const int m = m_draw->snapMask();
+			m_draw->setSnapMask( on ? ( m | bit ) : ( m & ~bit ) );
+		} );
+		kindActs.emplace_back( bit, a );
+	}
+	menu->addSeparator();
+	QAction* allOn = menu->addAction( QStringLiteral( "Zapnout vše" ) );
+	connect( allOn, &QAction::triggered, this, [this]() { m_draw->setSnapMask( DrawTool::SnapAll ); } );
+	// zaškrtnutí podle masky (i po klávese W)
+	connect( m_draw, &DrawTool::snapMaskChanged, menu, [kindActs]( int mask )
+	{
+		for ( const auto& ka : kindActs )
+		{
+			const QSignalBlocker b( ka.second );
+			ka.second->setChecked( mask & ka.first );
+		}
+	} );
+	snapBtn->setMenu( menu );
+
+	mkBtn( m_orthoAct, QStringLiteral( "Ortho – ortogonálně podle pohledu (F8)" ) );
+	mkBtn( m_trackAct, QStringLiteral( "Trasování – podržte kurzor na konci / středu čáry (F11)" ) );
+
+	mw->statusBar()->addPermanentWidget( m_snapBar );
+	m_snapBar->setVisible( m_drawAct && m_drawAct->isChecked() );
 }
 
 void RezDock::refreshIcons()
@@ -1155,7 +1175,7 @@ void RezDock::buildToolbar()
 		const char* tip;
 	};
 	const ToolDef tools[] = {
-		{ DrawTool::Mode::Select, "select", "Výběr", "Klik, Ctrl+klik, okno tažením (zleva = uvnitř, zprava = křížem); úchopy na koncích. S výběrem: F1–F5 / F6 změní hladinu / zakrytí, Del smaže, 3→1 / 3→2 kopie / přesun." },
+		{ DrawTool::Mode::Select, "select", "Výběr", "Klik, Ctrl+klik, okno tažením (zleva = uvnitř, zprava = křížem); úchopy na koncích. S výběrem: F1–F7 / Z změní hladinu / zakrytí, Del smaže, 3→1 / 3→2 kopie / přesun." },
 		{ DrawTool::Mode::Line, "line", "Čára", "Body levým tlačítkem, pravé ukončí. Délka: čísla + Enter. Enter bez čísla = další úsek kolmo na předchozí." },
 		{ DrawTool::Mode::Arc, "arc", "Oblouk", "Tři body podle metody vedle: začátek–střed oblouku–konec, začátek–konec–střed oblouku, nebo se středem kružnice. Do DGN jako skutečný oblouk." },
 		{ DrawTool::Mode::CloudLine, "cloudline", "Čára z mračna", "Klik k bodům řezu (na líc zdi) → čára proložená body; klik na ni nebo Enter = potvrdit, klik jinam = potvrdit a další, pravé = zahodit. Napojí se v rohu na okolní čáry (oba konce, v libovolném pořadí). Klávesa V." },
@@ -1298,11 +1318,11 @@ void RezDock::buildToolbar()
 	m_trackAct = mkAct( "tracking", QStringLiteral( "Trasování" ), QStringLiteral( "Podržte kurzor na konci / středu čáry, pak se ukážou pomocné čáry (F11)" ), true );
 	m_trackAct->setChecked( true );
 	connect( m_trackAct, &QAction::toggled, this, [this]( bool b ) { m_draw->setTracking( b ); focusView(); } );
-	m_hiddenAct = mkAct( "hidden", QStringLiteral( "Zakrytá čára" ), QStringLiteral( "Zakrytá čára (F6); s výběrem změní vybrané" ), true );
+	m_hiddenAct = mkAct( "hidden", QStringLiteral( "Zakrytá čára" ), QStringLiteral( "Zakrytá čára (Z); s výběrem změní vybrané" ), true );
 	connect( m_hiddenAct, &QAction::toggled, this, [this]( bool b ) { m_draw->setHidden( b ); focusView(); } );
 
 	m_catCombo = new QComboBox;
-	m_catCombo->setToolTip( QStringLiteral( "Hladina (F1–F5); s výběrem změní vybrané" ) );
+	m_catCombo->setToolTip( QStringLiteral( "Hladina (F1 ZDI, F2 ZDI_SLABE, F3 PREKLADY, F4 OKNA, F5 HRANA_NAD_ŘEZEM, F6 DVERE, F7 KOMUNIKACE); s výběrem změní vybrané" ) );
 	m_catCombo->setMinimumWidth( 150 );
 	refreshCatCombo();
 	// activated: i když seznam už ukazuje zvolenou hladinu (jinak by se výběr nepřehodil)
@@ -1372,6 +1392,7 @@ void RezDock::buildToolbar()
 		{
 			topView();
 		}
+		storeState( isPlanView( m_activeView ) );
 		focusView();
 	} );
 	QAction* rename = mkAct( "rename", QStringLiteral( "Přejmenovat" ), QStringLiteral( "Přejmenovat aktivní patro / řez / pohled" ) );
@@ -1718,7 +1739,7 @@ void RezDock::buildToolbar()
 		RibbonGroup h = r->addGroup( pDraw, QStringLiteral( "Hladina" ) );
 		RibbonColumn hc = h.column();
 		hc.widget( m_catCombo );
-		hc.addSmall( m_hiddenAct, QStringLiteral( "F6" ) );
+		hc.addSmall( m_hiddenAct, QStringLiteral( "Z" ) );
 		hc.addSmall( m_cloudAct );
 		QAction* lvlDisp = mkAct( "layers", QStringLiteral( "Zobrazení hladin…" ), QStringLiteral( "Zapnout / vypnout zobrazení hladin (jako Level Display v MicroStationu) – vypnutá hladina se nekreslí ve výkresech ani referencích, nevedou z ní vodicí čáry a nejde na ni uchopit; do DGN se ukládají všechny hladiny" ) );
 		connect( lvlDisp, &QAction::triggered, this, [this]() { showLayerDisplayMenu(); } );
@@ -2407,13 +2428,31 @@ bool RezDock::eventFilter( QObject* obj, QEvent* event )
 		{
 			const QByteArray saved = m_savedLayout;
 			mw->restoreState( saved );
-			QTimer::singleShot( 0, this, [this, mw]()
+			// CC se před zavřením ptá „Are you sure you want to quit?“ (modální dialog) a rozložení si ukládá až PO něm –
+			// do pracovního režimu se vrátit teprve po zavření dialogu, a jen když CC zůstal otevřený (zavření zrušeno)
+			QPointer<QMainWindow> pmw( mw );
+			auto back = std::make_shared<std::function<void()>>();
+			std::weak_ptr<std::function<void()>> weak = back;
+			*back = [this, pmw, weak]()
 			{
-				if ( mw->isVisible() && m_workAct && m_workAct->isChecked() )
+				if ( !pmw )
+				{
+					return;
+				}
+				if ( QApplication::activeModalWidget() )
+				{
+					if ( auto again = weak.lock() )
+					{
+						QTimer::singleShot( 200, this, [again]() { ( *again )(); } );
+					}
+					return;
+				}
+				if ( pmw->isVisible() && m_workAct && m_workAct->isChecked() && m_savedLayout.size() > 0 )
 				{
 					setWorkMode( true ); // zavření zrušeno → zpět do pracovního režimu
 				}
-			} );
+			};
+			QTimer::singleShot( 200, this, [back]() { ( *back )(); } );
 		}
 		return false;
 	}
@@ -3283,6 +3322,10 @@ void RezDock::focusView()
 
 void RezDock::setDrawing( bool on )
 {
+	if ( m_snapBar )
+	{
+		m_snapBar->setVisible( on );
+	}
 	if ( !on )
 	{
 		m_draw->stop();
@@ -3299,6 +3342,10 @@ void RezDock::setDrawing( bool on )
 		m_app->dispToConsole( QStringLiteral( "[Řezy] Nejdřív vyberte mračno (ikona mračna v panelu Řezy)." ), ccMainAppInterface::WRN_CONSOLE_MESSAGE );
 		const QSignalBlocker b( m_drawAct );
 		m_drawAct->setChecked( false );
+		if ( m_snapBar )
+		{
+			m_snapBar->hide();
+		}
 		return;
 	}
 	topView();
@@ -3306,6 +3353,10 @@ void RezDock::setDrawing( bool on )
 	{
 		const QSignalBlocker b( m_drawAct );
 		m_drawAct->setChecked( false );
+		if ( m_snapBar )
+		{
+			m_snapBar->hide();
+		}
 		return;
 	}
 	m_draw->setFrame( frameFor( m_activeView ) );
@@ -3669,8 +3720,8 @@ void RezDock::migrateSeedLayers()
 	if ( hadLayers
 	     && QMessageBox::question( this, QStringLiteral( "Řezy – hladiny" ),
 	                               QStringLiteral( "Nastavit hladiny podle zakládacího seedu?<br><br>"
-	                                               "<b>Kreslení:</b> F1 ZDI, F2 ZDI_SLABE, F3 PREKLADY, F4 OKNA, F5 HRANA_NAD_ŘEZEM, dále DVERE, KOMUNIKACE "
-	                                               "(zakrytá čára je nově F6).<br>"
+	                                               "<b>Kreslení:</b> F1 ZDI, F2 ZDI_SLABE, F3 PREKLADY, F4 OKNA, F5 HRANA_NAD_ŘEZEM, F6 DVERE, F7 KOMUNIKACE "
+	                                               "(zakrytá čára je Z).<br>"
 	                                               "<b>Texty z pomocného řezu:</b> okno a výška → KOTY (16), překlad, strop a podlaha → VYSKY (9).<br><br>"
 	                                               "Dosavadní seznam hladin se nahradí (čáry ve staré hladině Trámy se přesunou do PREKLADY, Drobné prvky budou OKNA). "
 	                                               "Později jde vrátit tlačítkem Výchozí v Hladiny a barvy." ) )
@@ -5703,7 +5754,7 @@ void RezDock::editSymbology()
 		fill( 0 );
 	} );
 
-	l->addWidget( new QLabel( QStringLiteral( "<small>Pořadí = klávesy F1–F5. Styl čáry: -1 plná, -2 přerušovaná, -3 zakrytá (podle vašeho seedu); 0 = bez vlastního stylu. "
+	l->addWidget( new QLabel( QStringLiteral( "<small>Klávesy F1–F7 = ZDI, ZDI_SLABE, PREKLADY, OKNA, HRANA_NAD_ŘEZEM, DVERE, KOMUNIKACE podle názvu (jinak prvních sedm v pořadí). Styl čáry: -1 plná, -2 přerušovaná, -3 zakrytá (podle vašeho seedu); 0 = bez vlastního stylu. "
 	                                          "Barva V7 = číslo barvy MicroStationu (0–255), Barva = jen zobrazení zde.</small>" ) ) );
 	auto* bb = new QDialogButtonBox( QDialogButtonBox::Ok | QDialogButtonBox::Cancel );
 	l->addWidget( bb );
@@ -5877,6 +5928,15 @@ void RezDock::selfTest()
 	QTimer::singleShot( 2000, this, [this, mark]()
 	{
 		m_drawAct->setChecked( true );
+		if ( !qEnvironmentVariableIsEmpty( "QREZY_TEST_OFFSET" ) )
+		{
+			QTimer::singleShot( 2000, this, [this, mark]()
+			{
+				m_draw->testOffset();
+				mark( QStringLiteral( "offset.ready" ) );
+			} );
+			return;
+		}
 		QTimer::singleShot( 2000, this, [this, mark]()
 		{
 			m_draw->testFill( 400 );

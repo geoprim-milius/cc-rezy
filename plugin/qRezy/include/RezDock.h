@@ -100,6 +100,8 @@ private:
 	};
 	void buildToolPalette( const std::vector<std::pair<QString, std::vector<PaletteItem>>>& groups );
 	class QToolBar* m_palette = nullptr;
+	class QWidget* m_snapBar = nullptr; //!< spodní lišta (stavový řádek): přichytávání, Ortho, Trasování
+	void buildSnapBar();
 	void refreshIcons();
 	void refreshCatCombo();
 	void fitPanelWidth(); //!< šířka panelu podle obsahu

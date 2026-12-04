@@ -163,6 +163,7 @@ public:
 	void benchFill();
 	//! samotest (QREZY_TEST_DIR): čáry do středu okna (jako prostřední klik s QREZY_BENCH) a výběr několika z nich
 	void testFill( int n );
+	void testOffset();
 	//! vodicí čáry „viditelné“ jen z místnosti (zakrývání zdmi), jinak i za zdmi
 	void setGuideRoomOnly( bool on );
 	//! podlaha a strop místnosti v řezu / pohledu (z popisu místnosti): úsek u0…u1, výšky v (souřadnice výkresu)
@@ -396,6 +397,7 @@ public:
 	bool lineLayer() const { return m_lineLayerOn; }
 Q_SIGNALS:
 	void snapOnChanged( bool on );
+	void snapMaskChanged( int mask );
 private:
 	int m_snapMask = SnapAll;
 	bool m_lineLayerOn = true;

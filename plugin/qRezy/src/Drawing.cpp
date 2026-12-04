@@ -162,6 +162,37 @@ namespace Drawing
 		return ( index >= 0 && index < static_cast<int>( l.size() ) ) ? l[static_cast<size_t>( index )].id : -1;
 	}
 
+	int layerIdForKey( int index )
+	{
+		// F1–F7 podle názvu hladiny (bez ohledu na pořadí v seznamu), jinak podle pořadí
+		static const char* const names[] = { "ZDI", "ZDI_SLABE", "PREKLADY", "OKNA", "HRANA_NAD_REZEM", "DVERE", "KOMUNIKACE" };
+		auto norm = []( QString n )
+		{
+			n = n.normalized( QString::NormalizationForm_D ).toUpper();
+			QString o;
+			for ( const QChar ch : n )
+			{
+				if ( ch.category() != QChar::Mark_NonSpacing )
+				{
+					o += ch;
+				}
+			}
+			return o.trimmed();
+		};
+		if ( index >= 0 && index < 7 )
+		{
+			const QString want = QString::fromLatin1( names[index] );
+			for ( const Layer& L : layers() )
+			{
+				if ( norm( L.name ) == want )
+				{
+					return L.id;
+				}
+			}
+		}
+		return layerIdAt( index );
+	}
+
 	int layerIndex( int id )
 	{
 		const std::vector<Layer>& l = layers();
