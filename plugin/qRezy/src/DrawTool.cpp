@@ -3839,16 +3839,14 @@ void DrawTool::onDataPoint( const QPoint& pos )
 				if ( r2 > 1e-6 * m_scale && d > 1e-9 )
 				{
 					UndoItem u;
-					addArcLike( m_sel, g.c, r2, g.a0, g.sw, &u );
+					addPolyline( arcPoints( g.c, r2, g.a0, g.sw ), m_category, m_hidden, true, &u ); // rovnoběžka: hladina a zakrytí z panelu
 					pushUndo( std::move( u ) );
 				}
 			}
 			else if ( previewGeometry( a, b ) )
 			{
-				const int cat = m_sel->getMetaData( Drawing::MetaCategory ).toInt();
-				const bool hid = m_sel->getMetaData( Drawing::MetaHidden ).toBool();
 				UndoItem u;
-				addLine( a, b, cat, hid, &u );
+				addLine( a, b, m_category, m_hidden, &u ); // rovnoběžka: hladina a zakrytí z panelu (ne ze zdrojové čáry)
 				pushUndo( std::move( u ) );
 			}
 		}
@@ -4413,14 +4411,14 @@ void DrawTool::onTypedValue( double v )
 			if ( r2 > 1e-6 * m_scale )
 			{
 				UndoItem u;
-				addArcLike( m_sel, g.c, r2, g.a0, g.sw, &u );
+				addPolyline( arcPoints( g.c, r2, g.a0, g.sw ), m_category, m_hidden, true, &u ); // rovnoběžka: hladina a zakrytí z panelu
 				pushUndo( std::move( u ) );
 			}
 		}
 		else if ( previewGeometry( a, b ) )
 		{
 			UndoItem u;
-			addLine( a, b, m_sel->getMetaData( Drawing::MetaCategory ).toInt(), m_sel->getMetaData( Drawing::MetaHidden ).toBool(), &u );
+			addLine( a, b, m_category, m_hidden, &u ); // rovnoběžka: hladina a zakrytí z panelu
 			pushUndo( std::move( u ) );
 		}
 		m_offsetDist = savedDist;
@@ -10410,7 +10408,7 @@ void DrawTool::setSnapOn( bool on )
 
 void DrawTool::testOffset()
 {
-	// samotest Rovnoběžky: zdrojová čára ZDI, v panelu OKNA → kopie musí být ZDI
+	// samotest Rovnoběžky: zdrojová čára ZDI, v panelu OKNA + zakrytá → kopie musí být OKNA zakrytá (hladina z panelu)
 	const int zdi = Drawing::layerIdForKey( 0 );
 	const int okna = Drawing::layerIdForKey( 3 );
 	setMode( Mode::Line );

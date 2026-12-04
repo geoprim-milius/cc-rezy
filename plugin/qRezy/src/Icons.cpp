@@ -200,6 +200,100 @@ namespace Icons
 				p.setBrush( Qt::NoBrush );
 				p.drawRect( QRectF( 19, 22, 8, 8 ) );
 			}
+			else if ( n.startsWith( "snap" ) && n != "snap" )
+			{
+				// druhy přichytávání (spodní lišta): šedá kresba + zelená značka jako v AutoCADu
+				const QColor mk( 20, 170, 60 );
+				QPen line( Ink, 2.0 );
+				QPen mark( mk, 2.4 );
+				p.setBrush( Qt::NoBrush );
+				if ( n == "snapEnd" )
+				{
+					p.setPen( line );
+					p.drawLine( QPointF( 4, 28 ), QPointF( 19, 13 ) );
+					p.setPen( mark );
+					p.drawRect( QRectF( 14, 8, 10, 10 ) );
+				}
+				else if ( n == "snapMid" )
+				{
+					p.setPen( line );
+					p.drawLine( QPointF( 2, 24 ), QPointF( 30, 24 ) );
+					p.setPen( mark );
+					QPolygonF t;
+					t << QPointF( 16, 12 ) << QPointF( 23, 24 ) << QPointF( 9, 24 );
+					p.drawPolygon( t );
+				}
+				else if ( n == "snapInt" )
+				{
+					p.setPen( line );
+					p.drawLine( QPointF( 3, 27 ), QPointF( 29, 5 ) );
+					p.drawLine( QPointF( 3, 5 ), QPointF( 29, 27 ) );
+					p.setPen( mark );
+					p.drawLine( QPointF( 10, 9 ), QPointF( 22, 23 ) );
+					p.drawLine( QPointF( 22, 9 ), QPointF( 10, 23 ) );
+				}
+				else if ( n == "snapOn" )
+				{
+					p.setPen( line );
+					p.drawLine( QPointF( 2, 26 ), QPointF( 30, 6 ) );
+					p.setPen( mark );
+					// přesýpací hodiny (Nearest)
+					QPolygonF h;
+					h << QPointF( 10, 10 ) << QPointF( 22, 10 ) << QPointF( 10, 22 ) << QPointF( 22, 22 );
+					p.drawPolygon( h );
+				}
+				else if ( n == "snapPts" )
+				{
+					p.setPen( line );
+					p.drawLine( QPointF( 16, 9 ), QPointF( 16, 23 ) );
+					p.drawLine( QPointF( 9, 16 ), QPointF( 23, 16 ) );
+					p.setPen( mark );
+					p.drawEllipse( QRectF( 9, 9, 14, 14 ) );
+					p.setBrush( Ink );
+					p.setPen( Qt::NoPen );
+					p.drawEllipse( QRectF( 14, 14, 4, 4 ) );
+					p.setBrush( Qt::NoBrush );
+				}
+				else if ( n == "snapDims" )
+				{
+					p.setPen( QPen( Ink, 1.6 ) );
+					p.drawLine( QPointF( 5, 6 ), QPointF( 5, 26 ) );
+					p.drawLine( QPointF( 27, 6 ), QPointF( 27, 26 ) );
+					p.drawLine( QPointF( 3, 20 ), QPointF( 29, 20 ) );
+					p.drawLine( QPointF( 2, 23 ), QPointF( 8, 17 ) );
+					p.drawLine( QPointF( 24, 23 ), QPointF( 30, 17 ) );
+					p.setPen( mark );
+					p.drawRect( QRectF( 11, 6, 10, 10 ) );
+				}
+				else if ( n == "snapRef" )
+				{
+					p.setPen( QPen( QColor( 150, 150, 150 ), 2.0 ) );
+					p.drawRect( QRectF( 4, 6, 22, 20 ) );
+					p.drawLine( QPointF( 4, 16 ), QPointF( 26, 16 ) );
+					p.setPen( mark );
+					p.drawRect( QRectF( 21, 1, 10, 10 ) );
+				}
+				else if ( n == "snapGuides" )
+				{
+					p.setPen( QPen( QColor( 0, 160, 200 ), 1.8, Qt::DashLine ) );
+					p.drawLine( QPointF( 2, 20 ), QPointF( 30, 20 ) );
+					p.drawLine( QPointF( 12, 2 ), QPointF( 12, 30 ) );
+					p.setPen( mark );
+					p.drawLine( QPointF( 7, 15 ), QPointF( 17, 25 ) );
+					p.drawLine( QPointF( 17, 15 ), QPointF( 7, 25 ) );
+				}
+				else if ( n == "snapLevels" )
+				{
+					p.setPen( line );
+					p.drawLine( QPointF( 2, 24 ), QPointF( 30, 24 ) );
+					QPolygonF t;
+					t << QPointF( 10, 14 ) << QPointF( 22, 14 ) << QPointF( 16, 24 );
+					p.setPen( QPen( Ink, 1.6 ) );
+					p.drawPolygon( t );
+					p.setPen( mark );
+					p.drawRect( QRectF( 11, 2, 10, 10 ) );
+				}
+			}
 			else if ( n == "ortho" )
 			{
 				p.drawLine( QPointF( 6, 4 ), QPointF( 6, 26 ) );
