@@ -9,6 +9,7 @@
 
 #include "Drawing.h"
 
+#include <limits>
 #include <QObject>
 #include <QPointer>
 #include <QDialog>
@@ -164,6 +165,9 @@ public:
 	//! samotest (QREZY_TEST_DIR): čáry do středu okna (jako prostřední klik s QREZY_BENCH) a výběr několika z nich
 	void testFill( int n );
 	void testOffset();
+	//! směr textu čitelný na obrazovce (zleva doprava, svislý zdola nahoru), podle natočení půdorysu
+	CCVector2d readableDir( const CCVector2d& dir ) const;
+	static constexpr double ReadableTol = 0.035; //!< ~2° od svislice = svislý text
 	//! vodicí čáry „viditelné“ jen z místnosti (zakrývání zdmi), jinak i za zdmi
 	void setGuideRoomOnly( bool on );
 	//! podlaha a strop místnosti v řezu / pohledu (z popisu místnosti): úsek u0…u1, výšky v (souřadnice výkresu)
@@ -172,6 +176,8 @@ public:
 		double u0 = 0.0, u1 = 0.0;
 		double vFloor = 0.0, vCeil = 0.0;
 		bool hasCeil = false;
+		bool opening = false;  //!< otvor (okno / dveře): vFloor = parapet, vCeil = nadpraží
+		bool hasFloor = true;  //!< otvor: parapet je (okno); u dveří jen nadpraží
 		QString label;
 		ccPolyline* src = nullptr; //!< rámeček popisu (pro Převzít z reference)
 	};
@@ -254,6 +260,8 @@ public:
 	//! guideMode: 0 bez, 1 viditelné ve směru pohledu (b), 2 průsečíky roviny řezu (a), 3 obojí
 	void setViewRefOptions( double shiftM, bool color, int guideMode );
 	//! reference jiného pohledu / řezu (viewId <= 0 = žádná): vedle (pohled←cokoli, řez←řez) nebo promítnutá v dosahu (řez←pohled)
+	//! strana reference pohledu: 0 auto, 1 vpravo, 2 vlevo
+	void setRef2Side( int side );
 	void setViewReference2( int viewId, const DrawFrame& refFrame, int refKind, int curKind, double sideShiftM, bool hGuides, double bandM );
 	void copyFromReference( const CCVector2d& c0, const CCVector2d& c1 );
 	//! výška bodu mračna pod kurzorem: funkce (pozice v okně → bod v lokálních souř. a text) a zapnutí
@@ -280,7 +288,8 @@ public:
 	//! text natočený podél směru (úhel v rovině pohledu, rad) na zadané hladině DGN (0 = výchozí hladina textů)
 	ccPolyline* addTextAt( const CCVector2d& P, const QString& text, double angle, int level );
 	//! výška otvoru posledních nakreslených dveří (text v mm) pod kótu šířky; false = žádné dveře nečekají
-	bool writeDoorHeight( const QString& text );
+	//! zDoor… = absolutní výšky (Bpv) z pomocného řezu: podlaha, parapet (okno), nadpraží – uloží se k textu pro zobrazení v řezu
+	bool writeDoorHeight( const QString& text, double zFloor = std::numeric_limits<double>::quiet_NaN(), double zSill = std::numeric_limits<double>::quiet_NaN(), double zHead = std::numeric_limits<double>::quiet_NaN() );
 	bool doorPending() const { return m_doorPend; }
 	//! údaje popisu místnosti (texty tak, jak se zapíšou)
 	struct RoomLabelData
@@ -700,6 +709,7 @@ private:
 	int m_ref2Kind = 1;
 	int m_curKind = 1;
 	double m_ref2Shift = 0.0;
+	int m_ref2Side = 0; //!< reference pohledu: 0 auto (podle společného rohu), 1 vpravo, 2 vlevo
 	struct ViewRef2Seg
 	{
 		CCVector2d a, b;
@@ -846,6 +856,7 @@ private:
 	CCVector3d m_doorC;
 	CCVector3d m_doorT;
 	CCVector3d m_doorUp;
+	CCVector3d m_doorA3, m_doorB3; //!< konce otvoru (lokálně) – pro výšky otvoru v řezu
 	void buildDoor( const CCVector2d& A, const CCVector2d& B, const CCVector2d& side, bool window );
 	bool m_auxKeep = false; //!< stopa pomocného řezu v půdorysu (3D lokálně)
 	CCVector3d m_auxKA;

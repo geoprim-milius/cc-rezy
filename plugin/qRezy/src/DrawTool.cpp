@@ -5194,8 +5194,24 @@ void DrawTool::updateTip()
 				segment( E - n * t, E + n * t, yellow, 2.0f );                                   // patka
 				segment( E - ( d + n ) * ( t * 0.7 ), E + ( d + n ) * ( t * 0.7 ), yellow, 2.0f ); // šikmá čárka
 			}
+			// text kousek vedle čáry (ne přes ni): na stranu, kam text pokračuje (doprava na obrazovce),
+			// u vodorovné čáry nad ni; odstup v pixelech → stejný při každém přiblížení
+			const double va = m_frame.plan ? viewAngle() : 0.0;
+			const CCVector2d scrR( std::cos( va ), std::sin( va ) );
+			const CCVector2d scrU( -std::sin( va ), std::cos( va ) );
+			CCVector2d side = n;
+			const double nx = side.dot( scrR );
+			if ( std::abs( nx ) < 0.2 )
+			{
+				side = side.dot( scrU ) >= 0.0 ? side : side * -1.0; // skoro vodorovná čára → nad ni
+			}
+			else if ( nx < 0.0 )
+			{
+				side = side * -1.0;
+			}
+			const double off = ( side.dot( scrU ) < -0.2 ? 26.0 : 12.0 ) * pixelSize(); // pod čarou počítat s výškou textu
 			RezLayer::Item it;
-			it.P = m_frame.to3D( ( A + B ) / 2.0 );
+			it.P = m_frame.to3D( ( A + B ) / 2.0 + side * off );
 			it.up = upv;
 			it.text = QString::number( L / m_scale, 'f', 3 ).replace( '.', ',' ) + QStringLiteral( " m" );
 			it.color = yellow;
@@ -7254,6 +7270,33 @@ ccPolyline* DrawTool::addText( const CCVector2d& P, const QString& text, UndoIte
 	return poly;
 }
 
+CCVector2d DrawTool::readableDir( const CCVector2d& dir ) const
+{
+	// směr textu čitelný NA OBRAZOVCE (podle natočení půdorysu): zleva doprava, svislý zdola nahoru (čitelný zprava);
+	// do ~2° od svislice se bere jako svislý, aby text při malém natočení nepřeskakoval
+	const double va = m_frame.plan ? viewAngle() : 0.0;
+	const CCVector2d scrRight( std::cos( va ), std::sin( va ) );
+	const CCVector2d scrUp( -std::sin( va ), std::cos( va ) );
+	const double sx = dir.dot( scrRight );
+	const double sy = dir.dot( scrUp );
+	if ( std::abs( sx ) < ReadableTol ? sy < 0.0 : sx < 0.0 )
+	{
+		return dir * -1.0;
+	}
+	return dir;
+}
+
+void DrawTool::setRef2Side( int side )
+{
+	if ( side == m_ref2Side )
+	{
+		return;
+	}
+	m_ref2Side = side;
+	rebuildViewRef();
+	redraw3D();
+}
+
 ccPolyline* DrawTool::addTextAt( const CCVector2d& P, const QString& text, double angle, int level )
 {
 	UndoItem u;
@@ -7876,12 +7919,18 @@ DrawTool::KotaGeom DrawTool::dimGeom( const CCVector3d& A, const CCVector3d& B, 
 	g.segs.push_back( A1 );
 	g.segs.push_back( B1 );
 	// text čitelný zleva doprava, svislý zdola nahoru (vlevo od čáry); „nahoru“ = vlevo od směru textu
+	// (v půdorysu podle natočení pohledu – čitelně NA OBRAZOVCE, ne podle os výkresu)
 	CCVector3d Dt = d;
-	const double du = d.dot( U );
-	const double dv = d.dot( V );
-	if ( du < -1e-9 || ( std::abs( du ) <= 1e-9 && dv < 0 ) )
 	{
-		Dt = -d;
+		const double va = m_frame.plan ? viewAngle() : 0.0;
+		const CCVector3d scrR = U * std::cos( va ) + V * std::sin( va );
+		const CCVector3d scrU = V * std::cos( va ) - U * std::sin( va );
+		const double du = d.dot( scrR );
+		const double dv = d.dot( scrU );
+		if ( std::abs( du ) < ReadableTol ? dv < 0.0 : du < 0.0 )
+		{
+			Dt = -d;
+		}
 	}
 	const CCVector3d Up = n.cross( Dt );
 	// zarážky: šikmé čárky 45° přes průsečík, délka ≈ výška písma
@@ -8688,7 +8737,16 @@ void DrawTool::rebuildViewRef()
 					commonLeft = std::abs( uc - uMinR ) <= std::abs( uc - uMaxR );
 				}
 			}
-			const double gapU = std::max( 0.0, 3.0 + m_ref2Shift ) * m_scale;
+			if ( m_ref2Side == 1 )
+			{
+				commonLeft = true; // ručně: reference vpravo od pohledu
+			}
+			else if ( m_ref2Side == 2 )
+			{
+				commonLeft = false; // ručně: reference vlevo od pohledu
+			}
+			// posun bez omezení – reference jde přisunout k pohledu, přes něj i za něj
+			const double gapU = ( 3.0 + m_ref2Shift ) * m_scale;
 			const double du = commonLeft ? ( uMaxView + gapU - uMinR ) : ( uMinView - gapU - uMaxR );
 			const double edge = commonLeft ? uMinR : uMaxR; // společný kraj (souřadnice reference)
 			const double band = m_ref2Band * m_scale;
@@ -8736,12 +8794,18 @@ void DrawTool::rebuildViewRef()
 		}
 	}
 	// podlahy a stropy místností z popisů (čárkovaně; převzít jdou do aktuální hladiny)
+	// + parapety (modře) a nadpraží (fialově) oken a dveří, kterými řez prochází
 	for ( const RoomLevel& r : m_roomLevels )
 	{
-		m_viewRef2.push_back( { CCVector2d( r.u0, r.vFloor ), CCVector2d( r.u1, r.vFloor ), ccColor::Rgb( 0, 190, 90 ), -1, false, r.src, true } );
+		const ccColor::Rgb cF = r.opening ? ccColor::Rgb( 40, 160, 255 ) : ccColor::Rgb( 0, 190, 90 );
+		const ccColor::Rgb cC = r.opening ? ccColor::Rgb( 200, 90, 230 ) : ccColor::Rgb( 230, 130, 0 );
+		if ( r.hasFloor )
+		{
+			m_viewRef2.push_back( { CCVector2d( r.u0, r.vFloor ), CCVector2d( r.u1, r.vFloor ), cF, -1, false, r.src, true } );
+		}
 		if ( r.hasCeil )
 		{
-			m_viewRef2.push_back( { CCVector2d( r.u0, r.vCeil ), CCVector2d( r.u1, r.vCeil ), ccColor::Rgb( 230, 130, 0 ), -1, false, r.src, true } );
+			m_viewRef2.push_back( { CCVector2d( r.u0, r.vCeil ), CCVector2d( r.u1, r.vCeil ), cC, -1, false, r.src, true } );
 		}
 	}
 	refreshLayer();
@@ -9251,12 +9315,13 @@ void DrawTool::refreshLayer()
 		for ( const RoomLevel& r : m_roomLevels )
 		{
 			RezLayer::Item ti;
-			ti.P = m_frame.to3D( CCVector2d( std::min( r.u0, r.u1 ) + 0.1 * m_scale, r.vFloor + 0.05 * m_scale ) );
+			const double v = r.opening ? r.vCeil : r.vFloor; // otvor: popis nad nadpražím
+			ti.P = m_frame.to3D( CCVector2d( std::min( r.u0, r.u1 ) + ( r.opening ? 0.0 : 0.1 * m_scale ), v + 0.05 * m_scale ) );
 			ti.up = m_frame.V;
 			ti.dir = m_frame.U;
-			ti.height = 0.1 * m_scale;
+			ti.height = ( r.opening ? 0.08 : 0.1 ) * m_scale;
 			ti.text = r.label;
-			ti.color = ccColor::Rgb( 0, 190, 90 );
+			ti.color = r.opening ? ccColor::Rgb( 200, 90, 230 ) : ccColor::Rgb( 0, 190, 90 );
 			byCol.push_back( ti );
 		}
 		for ( RezLayer::Item& r : byCol )
@@ -9981,18 +10046,7 @@ void DrawTool::buildDoor( const CCVector2d& A, const CCVector2d& B, const CCVect
 	addLine( M, M - n * ( 0.10 * m_scale ), popDoor, false, &undo );
 	// texty podél kóty, čitelně NA OBRAZOVCE (půdorys může být natočený): zleva doprava / zdola nahoru;
 	// „nad“ čarou šířka, pod ní výška
-	CCVector2d t = n;
-	{
-		const double va = m_frame.plan ? viewAngle() : 0.0;
-		const CCVector2d scrRight( std::cos( va ), std::sin( va ) );
-		const CCVector2d scrUp( -std::sin( va ), std::cos( va ) );
-		const double sx = t.dot( scrRight );
-		const double sy = t.dot( scrUp );
-		if ( std::abs( sx ) < 0.02 ? sy < 0.0 : sx < 0.0 ) // svislá kóta (do ~1°) se čte zdola nahoru
-		{
-			t = t * -1.0;
-		}
-	}
+	const CCVector2d t = readableDir( n ); // svislá kóta se čte zdola nahoru (zprava)
 	const CCVector2d up( -t.y, t.x );
 	const CCVector2d C = M + n * ( L / 2.0 );
 	const double th = QSettings().value( QStringLiteral( "qRezy/userTextHeight" ), 0.125 ).toDouble() * m_scale;
@@ -10008,6 +10062,8 @@ void DrawTool::buildDoor( const CCVector2d& A, const CCVector2d& B, const CCVect
 	m_doorPend = true;
 	m_doorKind = window ? 1 : 0;
 	m_doorC = m_frame.to3D( C, false );
+	m_doorA3 = m_frame.to3D( A, false );
+	m_doorB3 = m_frame.to3D( B, false );
 	m_doorT = m_frame.to3D( C + t, false ) - m_doorC;
 	m_doorUp = m_frame.to3D( C + up, false ) - m_doorC;
 	redraw2D();
@@ -10088,7 +10144,7 @@ void DrawTool::finishSecReturn( bool done )
 	redraw2D();
 }
 
-bool DrawTool::writeDoorHeight( const QString& text )
+bool DrawTool::writeDoorHeight( const QString& text, double zFloor, double zSill, double zHead )
 {
 	if ( !m_doorPend )
 	{
@@ -10111,6 +10167,18 @@ bool DrawTool::writeDoorHeight( const QString& text )
 	{
 		tx->setMetaData( "qRezy.textAng", std::atan2( t.y, t.x ) );
 		tx->setMetaData( "qRezy.textLevel", 8 );
+		// výšky otvoru (Bpv) a jeho konce → parapet a nadpraží v řezu (RezDock::applyRoomLevels)
+		if ( std::isfinite( zHead ) )
+		{
+			tx->setMetaData( "qRezy.openKind", m_doorKind ); // 0 dveře, 1 okno
+			tx->setMetaData( "qRezy.openA", QStringLiteral( "%1 %2" ).arg( m_doorA3.x, 0, 'f', 4 ).arg( m_doorA3.y, 0, 'f', 4 ) );
+			tx->setMetaData( "qRezy.openB", QStringLiteral( "%1 %2" ).arg( m_doorB3.x, 0, 'f', 4 ).arg( m_doorB3.y, 0, 'f', 4 ) );
+			tx->setMetaData( "qRezy.openZHead", zHead );
+			if ( std::isfinite( zFloor ) )
+				tx->setMetaData( "qRezy.openZFloor", zFloor );
+			if ( m_doorKind == 1 && std::isfinite( zSill ) )
+				tx->setMetaData( "qRezy.openZSill", zSill );
+		}
 	}
 	pushUndo( std::move( undo ) );
 	redraw2D();

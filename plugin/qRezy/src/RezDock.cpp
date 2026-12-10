@@ -501,7 +501,20 @@ void RezDock::buildPanel()
 	m_roomLevelsChk->setToolTip( QStringLiteral( "V řezu / pohledu čárkovaně podlaha (zeleně) a strop (oranžově) místností, které řez protíná – ze všech pater, z popisů místností (jen nové popisy s uloženým obrysem). Převzít jdou přes Převzít z reference." ) );
 	m_roomLevelsChk->setChecked( QSettings().value( QStringLiteral( "qRezy/roomLevels" ), false ).toBool() );
 	m_roomLevelsLabel = new QLabel( QStringLiteral( "Místnosti:" ) );
-	form->addRow( m_roomLevelsLabel, m_roomLevelsChk );
+	m_openLevelsChk = new QCheckBox( QStringLiteral( "parapety a nadpraží oken a dveří" ) );
+	m_openLevelsChk->setToolTip( QStringLiteral( "V řezu čárkovaně parapet (modře) a nadpraží (fialově) oken a dveří, kterými řez prochází – z výšek změřených při zadání okna / dveří "
+	                                             "(jen otvory zadané od verze 1.54). Na čáry jde přichytávat (Úrovně místností) a převzít je přes Převzít z reference." ) );
+	m_openLevelsChk->setChecked( QSettings().value( QStringLiteral( "qRezy/openLevels" ), true ).toBool() );
+	{
+		auto* w = new QWidget;
+		auto* vl = new QVBoxLayout( w );
+		vl->setContentsMargins( 0, 0, 0, 0 );
+		vl->setSpacing( 2 );
+		vl->addWidget( m_roomLevelsChk );
+		vl->addWidget( m_openLevelsChk );
+		form->addRow( m_roomLevelsLabel, w );
+		m_roomLevelsChk->setProperty( "qRezyRow", QVariant::fromValue<QObject*>( w ) );
+	}
 	// reference jiného pohledu / řezu
 	m_ref2Row = new QWidget;
 	{
@@ -511,8 +524,13 @@ void RezDock::buildPanel()
 		m_ref2Combo->setToolTip( QStringLiteral( "Jiný pohled / řez jako reference:<br>v pohledu (a u řezu z řezu) <b>vedle</b> – stejné výšky, vodorovné vodicí čáry (střecha, římsy);<br>"
 		                                         "v řezu z pohledu <b>promítnutý</b> – jen část, kterou řez vidí (do první zdi půdorysu – vyberte Referenci půdorysu); převezme se nástrojem <i>Převzít z reference</i>" ) );
 		m_ref2Shift = makeSpin( -1000.0, 1000.0, 0.0, 1.0, 1, QStringLiteral( " m" ) );
-		m_ref2Shift->setToolTip( QStringLiteral( "Posun reference vedle pohledu do strany (m)" ) );
+		m_ref2Shift->setToolTip( QStringLiteral( "Posun reference vedle pohledu do strany (m) – bez omezení, i záporně přes pohled" ) );
+		m_ref2Side = new QComboBox;
+		m_ref2Side->addItems( { QStringLiteral( "auto" ), QStringLiteral( "vpravo" ), QStringLiteral( "vlevo" ) } );
+		m_ref2Side->setToolTip( QStringLiteral( "Strana reference vedle pohledu: auto = podle společného rohu obou výkresů, vpravo / vlevo = ručně (např. pohled z druhé strany)" ) );
+		m_ref2Side->setCurrentIndex( std::max( 0, std::min( 2, QSettings().value( QStringLiteral( "qRezy/ref2Side" ), 0 ).toInt() ) ) );
 		rl2->addWidget( m_ref2Combo, 1 );
+		rl2->addWidget( m_ref2Side );
 		rl2->addWidget( m_ref2Shift );
 	}
 	m_ref2Label = new QLabel( QStringLiteral( "Ref. pohledu:" ) );
@@ -652,6 +670,13 @@ void RezDock::buildPanel()
 		focusView();
 	} );
 	connect( m_ref2Shift, qOverload<double>( &QDoubleSpinBox::valueChanged ), this, [this]() { applyRef2(); } );
+	connect( m_ref2Side, qOverload<int>( &QComboBox::currentIndexChanged ), this, [this]( int i )
+	{
+		QSettings().setValue( QStringLiteral( "qRezy/ref2Side" ), i );
+		m_draw->setRef2Side( i );
+		focusView();
+	} );
+	m_draw->setRef2Side( m_ref2Side->currentIndex() );
 	// klávesy N / M v řezu / pohledu: svislé vodicí z půdorysu / vodorovné z reference
 	connect( m_draw, &DrawTool::guideKey, this, [this]( int which )
 	{
@@ -724,6 +749,12 @@ void RezDock::buildPanel()
 	connect( m_roomLevelsChk, &QCheckBox::toggled, this, [this]( bool on )
 	{
 		QSettings().setValue( QStringLiteral( "qRezy/roomLevels" ), on );
+		applyRoomLevels();
+		focusView();
+	} );
+	connect( m_openLevelsChk, &QCheckBox::toggled, this, [this]( bool on )
+	{
+		QSettings().setValue( QStringLiteral( "qRezy/openLevels" ), on );
 		applyRoomLevels();
 		focusView();
 	} );
@@ -947,9 +978,20 @@ void RezDock::refreshCatCombo()
 	const QSignalBlocker b( m_catCombo );
 	m_catCombo->clear();
 	const std::vector<Drawing::Layer>& ls = Drawing::layers();
+	// klávesa F1–F7 u hladiny (podle názvu – Drawing::layerIdForKey, ne podle pořadí)
+	std::map<int, int> keyOf;
+	for ( int k = 0; k < 7; ++k )
+	{
+		const int id = Drawing::layerIdForKey( k );
+		if ( id >= 0 && !keyOf.count( id ) )
+		{
+			keyOf[id] = k + 1;
+		}
+	}
 	for ( size_t i = 0; i < ls.size(); ++i )
 	{
-		const QString key = i < 4 ? QStringLiteral( "F%1  " ).arg( i + 1 ) : QStringLiteral( "      " );
+		const auto kf = keyOf.find( ls[i].id );
+		const QString key = kf != keyOf.end() ? QStringLiteral( "F%1  " ).arg( kf->second ) : QStringLiteral( "      " );
 		m_catCombo->addItem( Icons::colorSwatch( ls[i].color, false ), key + ls[i].name, ls[i].id );
 	}
 	m_catCombo->setCurrentIndex( std::max( 0, m_catCombo->findData( cur ) ) );
@@ -2318,7 +2360,9 @@ void RezDock::applyRoomLevels()
 	SectionInfo si;
 	ccGenericPointCloud* c = cloud();
 	ccHObject* group = m_draw->drawingGroup( false );
-	if ( m_roomLevelsChk && m_roomLevelsChk->isChecked() && c && group && !isPlanView( m_activeView ) && sectionById( m_activeView, si ) )
+	const bool rooms = m_roomLevelsChk && m_roomLevelsChk->isChecked();
+	const bool opens = m_openLevelsChk && m_openLevelsChk->isChecked();
+	if ( ( rooms || opens ) && c && group && !isPlanView( m_activeView ) && sectionById( m_activeView, si ) )
 	{
 		const DrawFrame f = frameForSection( m_activeView, si );
 		const double sc = c->getGlobalScale();
@@ -2327,7 +2371,56 @@ void RezDock::applyRoomLevels()
 		for ( unsigned i = 0; i < group->getChildrenNumber(); ++i )
 		{
 			ccHObject* ch = group->getChild( i );
-			if ( !ch->hasMetaData( "qRezy.roomPoly" ) || !ch->hasMetaData( "qRezy.roomFloor" ) )
+			// otvor (okno / dveře) s uloženými výškami: jen v řezu, kterým otvor prochází
+			if ( opens && si.kind == 0 && ch->hasMetaData( "qRezy.openA" ) && ch->hasMetaData( "qRezy.openZHead" ) )
+			{
+				auto xy = []( const QVariant& v )
+				{
+					const QStringList p = v.toString().split( ' ', Qt::SkipEmptyParts );
+					return p.size() == 2 ? CCVector3d( p[0].toDouble(), p[1].toDouble(), 0.0 ) : CCVector3d( 0, 0, 0 );
+				};
+				const CCVector3d A = xy( ch->getMetaData( "qRezy.openA" ) );
+				const CCVector3d B = xy( ch->getMetaData( "qRezy.openB" ) );
+				const double sa = A.dot( Nh ) - ( dPlane - f.O.z * f.N.z );
+				const double sb = B.dot( Nh ) - ( dPlane - f.O.z * f.N.z );
+				const double wall = 0.6 * sc; // řez podél zdi: otvor do ~60 cm od roviny
+				double u0 = 0.0;
+				double u1 = 0.0;
+				bool hit = false;
+				if ( ( sa < 0 ) != ( sb < 0 ) )
+				{
+					// řez prochází otvorem napříč → krátká čára přes tloušťku zdi
+					const CCVector3d P = A + ( B - A ) * ( sa / ( sa - sb ) );
+					const double u = ( P - f.O ).dot( f.U );
+					u0 = u - 0.4 * sc;
+					u1 = u + 0.4 * sc;
+					hit = true;
+				}
+				else if ( std::abs( sa ) <= wall && std::abs( sb ) <= wall )
+				{
+					// řez podél zdi s otvorem → přes šířku otvoru
+					u0 = ( A - f.O ).dot( f.U );
+					u1 = ( B - f.O ).dot( f.U );
+					hit = std::abs( u1 - u0 ) > 1e-6;
+				}
+				if ( hit )
+				{
+					DrawTool::RoomLevel r;
+					r.opening = true;
+					r.u0 = std::min( u0, u1 );
+					r.u1 = std::max( u0, u1 );
+					r.vCeil = c->toLocal3d( CCVector3d( 0, 0, ch->getMetaData( "qRezy.openZHead" ).toDouble() ) ).z - f.O.z;
+					r.hasCeil = true;
+					r.hasFloor = ch->hasMetaData( "qRezy.openZSill" );
+					r.vFloor = r.hasFloor ? c->toLocal3d( CCVector3d( 0, 0, ch->getMetaData( "qRezy.openZSill" ).toDouble() ) ).z - f.O.z : r.vCeil;
+					r.label = ch->getMetaData( "qRezy.openKind" ).toInt() == 1 ? QStringLiteral( "okno %1" ).arg( ch->getMetaData( "qRezy.text" ).toString() )
+					                                                            : QStringLiteral( "dveře %1" ).arg( ch->getMetaData( "qRezy.text" ).toString() );
+					r.src = static_cast<ccPolyline*>( ch );
+					out.push_back( r );
+				}
+				continue;
+			}
+			if ( !rooms || !ch->hasMetaData( "qRezy.roomPoly" ) || !ch->hasMetaData( "qRezy.roomFloor" ) )
 			{
 				continue;
 			}
@@ -3228,6 +3321,9 @@ void RezDock::updateLabels()
 		m_guideDepthRow->setVisible( !isPlanView( m_activeView ) );
 		m_guideDepthLabel->setVisible( !isPlanView( m_activeView ) );
 		m_roomLevelsChk->setVisible( !isPlanView( m_activeView ) );
+		m_openLevelsChk->setVisible( !isPlanView( m_activeView ) );
+		if ( auto* row = qobject_cast<QWidget*>( m_roomLevelsChk->property( "qRezyRow" ).value<QObject*>() ) )
+			row->setVisible( !isPlanView( m_activeView ) );
 		m_roomLevelsLabel->setVisible( !isPlanView( m_activeView ) );
 	}
 	syncPosSlider();
@@ -3440,7 +3536,7 @@ bool RezDock::ensure3D( bool aux )
 				}
 			} );
 			connect( v, &View3D::writeHeight, this, [this]( const QString& t, int kind, double x, double y ) { writeAuxHeight( t, kind, x, y ); } );
-			connect( v, &View3D::measuredLevels, this, [this]( int, double z0, double z1 ) { m_auxZ0 = z0; m_auxZ1 = z1; } );
+			connect( v, &View3D::measuredLevels, this, [this]( int, double z0, double z1, double z2 ) { m_auxZ0 = z0; m_auxZ1 = z1; m_auxZ2 = z2; } );
 		}
 		if ( aux )
 		{
@@ -4679,7 +4775,8 @@ void RezDock::writeAuxHeight( const QString& text, int kind, double atX, double 
 		{
 			activateView( m_lastPlan );
 		}
-		if ( m_draw->writeDoorHeight( text ) )
+		const bool win = m_draw->doorPendingKind() == 1;
+		if ( m_draw->writeDoorHeight( text, m_auxZ0, win ? m_auxZ1 : std::numeric_limits<double>::quiet_NaN(), win ? m_auxZ2 : m_auxZ1 ) )
 		{
 			m_app->dispToConsole( QStringLiteral( "[Řezy] Výška %1 zapsána pod šířku otvoru." ).arg( text ) );
 			return;
@@ -4713,18 +4810,7 @@ void RezDock::writeAuxHeight( const QString& text, int kind, double atX, double 
 	const bool rot90 = st.value( QStringLiteral( "qRezy/auxWriteRot90" ), false ).toBool();
 	// směr textu: podél čáry, nebo kolmo na ni; čitelně NA OBRAZOVCE podle natočení půdorysu
 	// (zleva doprava, svislý zdola nahoru) – jinak byl v natočeném půdorysu někdy vzhůru nohama
-	CCVector2d t = rot90 ? CCVector2d( -d.y, d.x ) : d;
-	{
-		const double va = m_draw->viewAngle();
-		const CCVector2d scrRight( std::cos( va ), std::sin( va ) );
-		const CCVector2d scrUp( -std::sin( va ), std::cos( va ) );
-		const double sx = t.dot( scrRight );
-		const double sy = t.dot( scrUp );
-		if ( std::abs( sx ) < 0.02 ? sy < 0.0 : sx < 0.0 )
-		{
-			t = t * -1.0;
-		}
-	}
+	const CCVector2d t = m_draw->readableDir( rot90 ? CCVector2d( -d.y, d.x ) : d );
 	const CCVector2d up( -t.y, t.x );
 	// podél čáry: střed textu nad místem; otočený o 90°: text začíná kousek od čáry a jde kolmo od ní, vystředěný na místo
 	const CCVector2d P = rot90 ? M + t * ( 0.05 * sc ) - up * ( h / 2.0 * sc )

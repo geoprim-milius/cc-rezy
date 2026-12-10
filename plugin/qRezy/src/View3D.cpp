@@ -2163,7 +2163,8 @@ void View3D::writeMeasured()
 	{
 		const double z0 = m_clone ? m_clone->toGlobal3d( P[0] ).z : P[0].z;
 		const double z1 = P.size() > 1 ? ( m_clone ? m_clone->toGlobal3d( P[1] ).z : P[1].z ) : z0;
-		Q_EMIT measuredLevels( mode, z0, z1 );
+		const double z2 = m_clone ? m_clone->toGlobal3d( P.back() ).z : P.back().z;
+		Q_EMIT measuredLevels( mode, z0, z1, z2 );
 	}
 	m_mp.clear();
 	m_measStep = 0;
