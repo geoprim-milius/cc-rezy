@@ -10,6 +10,7 @@
 #include "Drawing.h"
 
 #include <limits>
+#include <QVariantMap>
 #include <QObject>
 #include <QPointer>
 #include <QDialog>
@@ -165,6 +166,7 @@ public:
 	//! samotest (QREZY_TEST_DIR): čáry do středu okna (jako prostřední klik s QREZY_BENCH) a výběr několika z nich
 	void testFill( int n );
 	void testOffset();
+	void testRoom();
 	//! směr textu čitelný na obrazovce (zleva doprava, svislý zdola nahoru), podle natočení půdorysu
 	CCVector2d readableDir( const CCVector2d& dir ) const;
 	static constexpr double ReadableTol = 0.035; //!< ~2° od svislice = svislý text
@@ -178,6 +180,7 @@ public:
 		bool hasCeil = false;
 		bool opening = false;  //!< otvor (okno / dveře): vFloor = parapet, vCeil = nadpraží
 		bool hasFloor = true;  //!< otvor: parapet je (okno); u dveří jen nadpraží
+		bool lintel = false;   //!< spodní hrana překladu (krátká čára u textu „Vp=…“)
 		QString label;
 		ccPolyline* src = nullptr; //!< rámeček popisu (pro Převzít z reference)
 	};
@@ -300,7 +303,11 @@ public:
 		QString area;   //!< výměra bez jednotky, např. 24.33
 		QString name;
 		bool leader = false; //!< umístit mimo místnost s odkazovou čárou (kroužek, lom, popis)
+		double floorBpv = std::numeric_limits<double>::quiet_NaN(); //!< podlaha Bpv (i když se píše místní výška)
+		bool floorLocal = false; //!< v popisu je podlaha vůči ±0,000
 	};
+	//! úprava hotového popisu místnosti (id = qRezy.roomLabelId): smazat části a postavit znovu na stejném místě, jeden krok Zpět
+	bool rebuildRoomLabel( int id, const RoomLabelData& d );
 	//! výměra místnosti kolem posledního kliku v Popisu místnosti [m²], < 0 = obrys se nenašel
 	double roomArea() const { return m_roomArea; }
 	//! začít umisťovat popis místnosti (za myší / s odkazovou čárou)
@@ -308,7 +315,12 @@ public:
 	int doorPendingKind() const { return m_doorKind; } //!< 0 dveře, 1 okno
 	void clearDoorPending() { m_doorPend = false; m_roomPoly.clear(); m_roomPolyDone = false; m_secReturn = 0; }
 	//! připravený text k ručnímu umístění (text visí na kurzoru, střed dole; klik = vložit, Esc = zrušit)
-	void startPlaceText( const QString& text, double angle, int level );
+	//! meta = metadata, která dostane položený text (výšky z pomocného řezu)
+	void startPlaceText( const QString& text, double angle, int level, const QVariantMap& meta = QVariantMap() );
+	//! výšky z textu měření (kind: 0 okno, 1 překlad, 2 výška, 3 strop, 4 podlaha, 6 dveře); false = text nejde přečíst
+	static bool heightsFromText( int kind, const QString& text, double& z0, double& z1, double& z2, double zero );
+	static void copyHeightMeta( ccHObject* from, ccHObject* to );
+	static bool updateHeightMeta( ccHObject* tx, const QString& text );
 	//! trám z pomocného řezu: 1. klik = začátek odkazové čáry, 2. klik = lom, text nad vodorovnou čarou (hladina PREKLADY)
 	void startPlaceBeam( const QString& text, int level );
 	//! severka (pohled / řez): značka na kurzoru natočená na skutečný sever, klik = umístit (hladina 14)
@@ -341,6 +353,8 @@ public:
 	CCVector3d toGlobal( const CCVector2d& local ) const;
 
 Q_SIGNALS:
+	//! Upravit text (B) na popisu místnosti → RezDock otevře okno popisu předvyplněné; OK → rebuildRoomLabel
+	void roomLabelEditRequested( int id, const DrawTool::RoomLabelData& d );
 	void statusChanged( const QString& text );
 	void categoryChanged( int cat );
 	//! hladina výběru pro rozbalovací seznam: id hladiny, INT_MIN = výběr z více hladin
@@ -851,9 +865,12 @@ private:
 	};
 	RoomGeom roomGeom( const CCVector2d& cursor ) const;
 	std::vector<CCVector2d> circlePts( const CCVector2d& c, double r ) const;
-	void buildRoomLabel( const CCVector2d& cursor );
+	void buildRoomLabel( const CCVector2d& cursor, UndoItem* extUndo = nullptr, int reuseId = -1 );
+	int nextRoomLabelId();
+	std::vector<ccPolyline*> roomLabelParts( int id );
 	int m_doorKind = 0;
 	ccPolyline* m_doorHeightTx = nullptr; //!< naposled zapsaný text výšky čekajícího otvoru (C = přeměřit → přepíše se)
+	QVariantMap m_placeMeta; //!< metadata pro text položený ručně (startPlaceText)
 	CCVector3d m_doorC;
 	CCVector3d m_doorT;
 	CCVector3d m_doorUp;

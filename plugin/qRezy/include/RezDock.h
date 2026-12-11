@@ -276,7 +276,7 @@ private:
 	double m_auxZ1 = 0.0; //!< pomocný řez: Bpv 2. měřeného bodu (strop)
 	double m_auxZ2 = 0.0; //!< pomocný řez: Bpv posledního měřeného bodu (okno: nadpraží)
 	QCheckBox* m_openLevelsChk = nullptr; //!< parapet a nadpraží oken a dveří v řezu
-	void roomLabelDialog(); //!< popis místnosti: okno s údaji po změření podlahy a stropu
+	void roomLabelDialog( const DrawTool::RoomLabelData* init = nullptr, int editId = -1 ); //!< popis místnosti: okno s údaji po změření podlahy a stropu
 	double m_viewAngle = 0.0; //!< natočení půdorysného pohledu (rad)
 	int m_activeView = 0;     //!< 0 = půdorys, jinak id řezu/pohledu
 	QString m_lastPrompt;

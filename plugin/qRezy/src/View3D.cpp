@@ -503,10 +503,6 @@ View3D::View3D( ccMainAppInterface* app, QWidget* parent, bool auxOnly )
 		modeLay->addLayout( m_storeyLay );
 		modeLay->addStretch( 1 );
 		wl->addStretch( 1 );
-		auto* manual = new QCheckBox( QStringLiteral( "ručně" ) );
-		manual->setToolTip( QStringLiteral( "Text do půdorysu neumístit automaticky doprostřed čáry řezu, ale nechat ho na kurzoru a položit klikem (např. když je víc údajů přes sebe)" ) );
-		manual->setChecked( QSettings().value( QStringLiteral( "qRezy/auxWriteManual" ), false ).toBool() );
-		connect( manual, &QCheckBox::toggled, this, []( bool on ) { QSettings().setValue( QStringLiteral( "qRezy/auxWriteManual" ), on ); } );
 		auto* rot = new QToolButton;
 		m_rotBtn = rot;
 		rot->setText( QStringLiteral( "Text 90°" ) );
@@ -521,7 +517,6 @@ View3D::View3D( ccMainAppInterface* app, QWidget* parent, bool auxOnly )
 		m_editChk->setFocusPolicy( Qt::NoFocus );
 		connect( m_editChk, &QCheckBox::toggled, this, []( bool on ) { QSettings().setValue( QStringLiteral( "qRezy/auxWriteEdit" ), on ); } );
 		wl->addWidget( rot );
-		wl->addWidget( manual );
 		wl->addWidget( m_editChk );
 		auto* wb = new QPushButton( QStringLiteral( "Zapsat (Enter)" ) );
 		wb->setToolTip( QStringLiteral( "Svislou vzdálenost posledního měření (2 body) zaokrouhlit na cm a vložit v mm jako text doprostřed čáry pomocného řezu v půdorysu" ) );

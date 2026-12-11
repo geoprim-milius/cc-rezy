@@ -1897,9 +1897,9 @@ void DrawTool::translateItem( ccPolyline* poly, const CCVector2d& d, bool copy, 
 	}
 	if ( !copy )
 	{
-		if ( isArc( poly ) )
+		if ( isArc( poly ) || pts.size() > 2 )
 		{
-			setPolyPoints( poly, pts, undo );
+			setPolyPoints( poly, pts, undo ); // oblouk i lomená čára (rámeček popisu, odkazová čára) – všechny vrcholy
 		}
 		else
 		{
@@ -1928,6 +1928,10 @@ void DrawTool::translateItem( ccPolyline* poly, const CCVector2d& d, bool copy, 
 					n->setMetaData( key, poly->getMetaData( key ) );
 				}
 			}
+			if ( poly->hasMetaData( "qRezy.hKind" ) )
+			{
+				copyHeightMeta( poly, n ); // kopie výšky překladu apod. (čára v řezu u nového textu)
+			}
 		}
 		return;
 	}
@@ -1937,6 +1941,10 @@ void DrawTool::translateItem( ccPolyline* poly, const CCVector2d& d, bool copy, 
 	if ( isArc( poly ) )
 	{
 		addPolyline( pts, c0, h0, true, undo );
+	}
+	else if ( pts.size() > 2 )
+	{
+		addPolyline( pts, c0, h0, false, undo ); // lomená čára celá (metadata místnosti se nekopírují – místnost se nezdvojí)
 	}
 	else
 	{
@@ -3773,7 +3781,15 @@ void DrawTool::onDataPoint( const QPoint& pos )
 		}
 		if ( !m_placeText.isEmpty() )
 		{
-			addTextAt( placeOrigin( P ), m_placeText, m_placeAng, m_placeLevel );
+			if ( ccPolyline* tx = addTextAt( placeOrigin( P ), m_placeText, m_placeAng, m_placeLevel ) )
+			{
+				// výšky z pomocného řezu (překlad → krátká čára v řezu u textu)
+				for ( auto it = m_placeMeta.cbegin(); it != m_placeMeta.cend(); ++it )
+				{
+					tx->setMetaData( it.key(), it.value() );
+				}
+			}
+			m_placeMeta.clear();
 			m_placeText.clear();
 		}
 		const Mode back = ( m_prevMode == Mode::PlaceText ) ? Mode::Select : m_prevMode;
@@ -3783,6 +3799,29 @@ void DrawTool::onDataPoint( const QPoint& pos )
 	case Mode::EditText:
 	{
 		ccPolyline* p = pickLine( pos );
+		if ( p && p->getMetaData( "qRezy.roomLabelId" ).toInt() > 0 )
+		{
+			// popis místnosti: upravit celý popis (číslo, podlaha, výška, výměra, název) – i uložené výšky pro řezy
+			const int id = p->getMetaData( "qRezy.roomLabelId" ).toInt();
+			for ( ccPolyline* q : roomLabelParts( id ) )
+			{
+				if ( q->hasMetaData( "qRezy.roomCursor" ) )
+				{
+					RoomLabelData d;
+					d.number = q->getMetaData( "qRezy.roomLabNo" ).toString();
+					d.floor = q->getMetaData( "qRezy.roomLabFloor" ).toString();
+					d.height = q->getMetaData( "qRezy.roomLabHeight" ).toString();
+					d.area = q->getMetaData( "qRezy.roomLabArea" ).toString();
+					d.name = q->getMetaData( "qRezy.roomLabName" ).toString();
+					d.floorLocal = q->getMetaData( "qRezy.roomLabFloorLocal" ).toBool();
+					d.leader = q->hasMetaData( "qRezy.roomLead0" );
+					d.floorBpv = q->hasMetaData( "qRezy.roomFloor" ) ? q->getMetaData( "qRezy.roomFloor" ).toDouble() : std::numeric_limits<double>::quiet_NaN();
+					QTimer::singleShot( 0, this, [this, id, d]() { Q_EMIT roomLabelEditRequested( id, d ); } );
+					break;
+				}
+			}
+			break;
+		}
 		if ( !p || !isText( p ) || isSymbol( p ) )
 		{
 			m_flash = QStringLiteral( "Klikněte na text" );
@@ -3807,6 +3846,12 @@ void DrawTool::onDataPoint( const QPoint& pos )
 					{
 						n->setMetaData( key, p->getMetaData( key ) );
 					}
+				}
+				// výšky (okno, dveře, překlad, …) přepočítat podle nového čísla
+				copyHeightMeta( p, n );
+				if ( !updateHeightMeta( n, txt ) )
+				{
+					m_flash = QStringLiteral( "Text nejde přečíst jako výška – uložená výška pro řez zůstala původní" );
 				}
 			}
 			removeLine( p, &u );
@@ -7048,8 +7093,31 @@ void DrawTool::pruneSelection()
 	m_selSet.swap( keep );
 }
 
-void DrawTool::setSelection( const std::vector<ccPolyline*>& sel )
+void DrawTool::setSelection( const std::vector<ccPolyline*>& selIn )
 {
+	// popis místnosti: vybraná část = celý popis (rámeček, dělicí čára, texty, odkazová čára)
+	std::vector<ccPolyline*> sel = selIn;
+	{
+		std::vector<int> ids;
+		for ( ccPolyline* p : selIn )
+		{
+			const int id = p ? p->getMetaData( "qRezy.roomLabelId" ).toInt() : 0;
+			if ( id > 0 && std::find( ids.begin(), ids.end(), id ) == ids.end() )
+			{
+				ids.push_back( id );
+			}
+		}
+		for ( int id : ids )
+		{
+			for ( ccPolyline* q : roomLabelParts( id ) )
+			{
+				if ( std::find( sel.begin(), sel.end(), q ) == sel.end() )
+				{
+					sel.push_back( q );
+				}
+			}
+		}
+	}
 	std::vector<ccPolyline*> old;
 	old.swap( m_selSet );
 	m_selSet = sel;
@@ -7643,8 +7711,104 @@ void DrawTool::buildBeam( const CCVector2d& bend )
 	redraw2D();
 }
 
-void DrawTool::startPlaceText( const QString& text, double angle, int level )
+bool DrawTool::heightsFromText( int kind, const QString& text, double& z0, double& z1, double& z2, double zero )
 {
+	// výšky z textu (mm vůči podlaze z0): 1 „Vp=2060“, 3 „Vs=2650“, 2 „2060“, 6 dveře „2100“, 0 okno „A(B)“ = A okno nad parapetem, B parapet nad podlahou;
+	// 4 podlaha „+0,150 (245,320)“ = vůči ±0,000 a Bpv
+	static const QRegularExpression num( QStringLiteral( "[-+]?\\d+(?:[.,]\\d+)?" ) );
+	std::vector<double> v;
+	auto it = num.globalMatch( text );
+	while ( it.hasNext() )
+	{
+		v.push_back( it.next().captured( 0 ).replace( ',', '.' ).toDouble() );
+	}
+	if ( v.empty() )
+	{
+		return false;
+	}
+	switch ( kind )
+	{
+	case 0:
+		if ( v.size() < 2 )
+		{
+			return false;
+		}
+		z1 = z0 + std::abs( v[1] ) / 1000.0;
+		z2 = z1 + std::abs( v[0] ) / 1000.0;
+		return true;
+	case 1:
+	case 2:
+	case 3:
+	case 6:
+		z1 = z0 + std::abs( v[0] ) / 1000.0;
+		z2 = z1;
+		return true;
+	case 4:
+		z0 = v.size() >= 2 ? v[1] : zero + v[0]; // v závorce Bpv, jinak vůči ±0,000
+		z1 = z2 = z0;
+		return true;
+	default:
+		return false;
+	}
+}
+
+void DrawTool::copyHeightMeta( ccHObject* from, ccHObject* to )
+{
+	static const char* keys[] = { "qRezy.openKind", "qRezy.openA", "qRezy.openB", "qRezy.openZHead", "qRezy.openZFloor", "qRezy.openZSill",
+	                              "qRezy.hKind", "qRezy.hZ0", "qRezy.hZ1", "qRezy.hZ2", "qRezy.hZero" };
+	for ( const char* k : keys )
+	{
+		if ( from->hasMetaData( k ) )
+		{
+			to->setMetaData( k, from->getMetaData( k ) );
+		}
+	}
+}
+
+bool DrawTool::updateHeightMeta( ccHObject* tx, const QString& text )
+{
+	// po úpravě textu přepočítat uložené výšky (čáry v řezu se posunou s textem)
+	if ( tx->hasMetaData( "qRezy.hKind" ) )
+	{
+		double z0 = tx->getMetaData( "qRezy.hZ0" ).toDouble();
+		double z1 = tx->getMetaData( "qRezy.hZ1" ).toDouble();
+		double z2 = tx->getMetaData( "qRezy.hZ2" ).toDouble();
+		if ( !heightsFromText( tx->getMetaData( "qRezy.hKind" ).toInt(), text, z0, z1, z2, tx->getMetaData( "qRezy.hZero" ).toDouble() ) )
+		{
+			return false;
+		}
+		tx->setMetaData( "qRezy.hZ0", z0 );
+		tx->setMetaData( "qRezy.hZ1", z1 );
+		tx->setMetaData( "qRezy.hZ2", z2 );
+		return true;
+	}
+	if ( tx->hasMetaData( "qRezy.openKind" ) && tx->hasMetaData( "qRezy.openZFloor" ) )
+	{
+		const bool win = tx->getMetaData( "qRezy.openKind" ).toInt() == 1;
+		double z0 = tx->getMetaData( "qRezy.openZFloor" ).toDouble();
+		double z1 = z0;
+		double z2 = z0;
+		if ( !heightsFromText( win ? 0 : 6, text, z0, z1, z2, 0.0 ) )
+		{
+			return false;
+		}
+		if ( win )
+		{
+			tx->setMetaData( "qRezy.openZSill", z1 );
+			tx->setMetaData( "qRezy.openZHead", z2 );
+		}
+		else
+		{
+			tx->setMetaData( "qRezy.openZHead", z1 );
+		}
+		return true;
+	}
+	return true; // bez uložených výšek – nic
+}
+
+void DrawTool::startPlaceText( const QString& text, double angle, int level, const QVariantMap& meta )
+{
+	m_placeMeta = meta;
 	m_placeBeam = false;
 	m_placeNorth = false;
 	m_placeText = text;
@@ -8836,7 +9000,7 @@ void DrawTool::rebuildViewRef()
 	for ( const RoomLevel& r : m_roomLevels )
 	{
 		const ccColor::Rgb cF = r.opening ? ccColor::Rgb( 40, 160, 255 ) : ccColor::Rgb( 0, 190, 90 );
-		const ccColor::Rgb cC = r.opening ? ccColor::Rgb( 200, 90, 230 ) : ccColor::Rgb( 230, 130, 0 );
+		const ccColor::Rgb cC = r.lintel ? ccColor::Rgb( 170, 110, 40 ) : r.opening ? ccColor::Rgb( 200, 90, 230 ) : ccColor::Rgb( 230, 130, 0 );
 		if ( r.hasFloor )
 		{
 			m_viewRef2.push_back( { CCVector2d( r.u0, r.vFloor ), CCVector2d( r.u1, r.vFloor ), cF, -1, false, r.src, true } );
@@ -9359,7 +9523,7 @@ void DrawTool::refreshLayer()
 			ti.dir = m_frame.U;
 			ti.height = ( r.opening ? 0.08 : 0.1 ) * m_scale;
 			ti.text = r.label;
-			ti.color = r.opening ? ccColor::Rgb( 200, 90, 230 ) : ccColor::Rgb( 0, 190, 90 );
+			ti.color = r.lintel ? ccColor::Rgb( 170, 110, 40 ) : r.opening ? ccColor::Rgb( 200, 90, 230 ) : ccColor::Rgb( 0, 190, 90 );
 			byCol.push_back( ti );
 		}
 		for ( RezLayer::Item& r : byCol )
@@ -10359,16 +10523,121 @@ void DrawTool::startRoomPlace( const RoomLabelData& d )
 	redraw2D();
 }
 
-void DrawTool::buildRoomLabel( const CCVector2d& cursor )
+int DrawTool::nextRoomLabelId()
+{
+	int id = 1;
+	if ( ccHObject* g = drawingGroup( false ) )
+	{
+		for ( unsigned i = 0; i < g->getChildrenNumber(); ++i )
+		{
+			id = std::max( id, g->getChild( i )->getMetaData( "qRezy.roomLabelId" ).toInt() + 1 );
+		}
+	}
+	return id;
+}
+
+std::vector<ccPolyline*> DrawTool::roomLabelParts( int id )
+{
+	std::vector<ccPolyline*> out;
+	ccHObject* g = drawingGroup( false );
+	if ( !g || id <= 0 )
+	{
+		return out;
+	}
+	for ( unsigned i = 0; i < g->getChildrenNumber(); ++i )
+	{
+		ccHObject* ch = g->getChild( i );
+		if ( ch->isA( CC_TYPES::POLY_LINE ) && ch->getMetaData( "qRezy.roomLabelId" ).toInt() == id )
+		{
+			out.push_back( static_cast<ccPolyline*>( ch ) );
+		}
+	}
+	return out;
+}
+
+bool DrawTool::rebuildRoomLabel( int id, const RoomLabelData& d )
+{
+	const std::vector<ccPolyline*> parts = roomLabelParts( id );
+	ccPolyline* frame = nullptr;
+	for ( ccPolyline* p : parts )
+	{
+		if ( p->hasMetaData( "qRezy.roomCursor" ) )
+		{
+			frame = p;
+		}
+	}
+	if ( !frame )
+	{
+		return false;
+	}
+	auto uv = []( const QVariant& v )
+	{
+		const QStringList p = v.toString().split( ' ', Qt::SkipEmptyParts );
+		return p.size() == 2 ? CCVector2d( p[0].toDouble(), p[1].toDouble() ) : CCVector2d( 0, 0 );
+	};
+	const CCVector2d cursor = uv( frame->getMetaData( "qRezy.roomCursor" ) );
+	// obrys místnosti (pro podlahu / strop v řezech) zůstává
+	m_roomPolyLab.clear();
+	for ( const QString& t : frame->getMetaData( "qRezy.roomPoly" ).toString().split( ';', Qt::SkipEmptyParts ) )
+	{
+		const QStringList xy = t.split( ' ', Qt::SkipEmptyParts );
+		if ( xy.size() == 2 )
+		{
+			m_roomPolyLab.push_back( m_frame.toUV( CCVector3d( xy[0].toDouble(), xy[1].toDouble(), m_frame.O.z ) ) );
+		}
+	}
+	const bool hadLeader = frame->hasMetaData( "qRezy.roomLead0" );
+	m_roomLab = d;
+	m_roomLab.leader = hadLeader; // odkazová čára zůstává, jak byla
+	if ( hadLeader )
+	{
+		m_lead0 = uv( frame->getMetaData( "qRezy.roomLead0" ) );
+		m_lead1 = uv( frame->getMetaData( "qRezy.roomLead1" ) );
+	}
+	UndoItem undo;
+	for ( ccPolyline* p : parts )
+	{
+		removeLine( p, &undo );
+	}
+	buildRoomLabel( cursor, &undo, id );
+	pushUndo( std::move( undo ) );
+	m_flash = QStringLiteral( "Popis místnosti %1 upraven" ).arg( d.number );
+	updateStatus();
+	refreshLayer();
+	redraw2D();
+	return true;
+}
+
+void DrawTool::buildRoomLabel( const CCVector2d& cursor, UndoItem* extUndo, int reuseId )
 {
 	const RoomGeom g = roomGeom( cursor );
+	const int labelId = reuseId > 0 ? reuseId : nextRoomLabelId();
+	std::vector<ccPolyline*> made;
 	const int popRoom = 9;  // hladina POP_MISTN
 	const int popNum = 10;  // hladina POP_CISLA_MISTN
 	const double hM = QSettings().value( QStringLiteral( "qRezy/userTextHeight" ), 0.125 ).toDouble(); // výška písma v DGN [m]
 	const double ang = std::atan2( g.R.y, g.R.x );
-	UndoItem undo;
+	UndoItem ownUndo;
+	UndoItem& undo = extUndo ? *extUndo : ownUndo;
 	// rámeček: obvod jako uzavřená lomená čára, dělicí čára zvlášť
 	ccPolyline* frame = addPolyline( { g.lines[0].first, g.lines[0].second, g.lines[1].second, g.lines[2].second, g.lines[0].first }, popRoom, false, false, &undo );
+	made.push_back( frame );
+	if ( frame )
+	{
+		// údaje popisu (úprava hotového popisu: Upravit text → okno popisu → postavit znovu na stejném místě)
+		frame->setMetaData( "qRezy.roomCursor", QStringLiteral( "%1 %2" ).arg( cursor.x, 0, 'f', 5 ).arg( cursor.y, 0, 'f', 5 ) );
+		frame->setMetaData( "qRezy.roomLabNo", m_roomLab.number );
+		frame->setMetaData( "qRezy.roomLabFloor", m_roomLab.floor );
+		frame->setMetaData( "qRezy.roomLabHeight", m_roomLab.height );
+		frame->setMetaData( "qRezy.roomLabArea", m_roomLab.area );
+		frame->setMetaData( "qRezy.roomLabName", m_roomLab.name );
+		frame->setMetaData( "qRezy.roomLabFloorLocal", m_roomLab.floorLocal );
+		if ( m_roomLab.leader )
+		{
+			frame->setMetaData( "qRezy.roomLead0", QStringLiteral( "%1 %2" ).arg( m_lead0.x, 0, 'f', 5 ).arg( m_lead0.y, 0, 'f', 5 ) );
+			frame->setMetaData( "qRezy.roomLead1", QStringLiteral( "%1 %2" ).arg( m_lead1.x, 0, 'f', 5 ).arg( m_lead1.y, 0, 'f', 5 ) );
+		}
+	}
 	if ( frame && m_roomPolyLab.size() >= 3 )
 	{
 		// údaje pro podlahu a strop místnosti v řezech: obrys (lokálně x, y), podlaha Bpv, světlá výška
@@ -10380,7 +10649,12 @@ void DrawTool::buildRoomLabel( const CCVector2d& cursor )
 		};
 		bool okF = false;
 		bool okH = false;
-		const double fl = num( m_roomLab.floor, okF );
+		double fl = num( m_roomLab.floor, okF );
+		if ( std::isfinite( m_roomLab.floorBpv ) )
+		{
+			fl = m_roomLab.floorBpv; // i při místní výšce v popisu (±0,000) se ukládá Bpv
+			okF = true;
+		}
 		const double hh = num( m_roomLab.height, okH );
 		QStringList pl;
 		for ( const CCVector2d& q : m_roomPolyLab )
@@ -10395,7 +10669,7 @@ void DrawTool::buildRoomLabel( const CCVector2d& cursor )
 		if ( okH && hh > 0.0 )
 			frame->setMetaData( "qRezy.roomHeight", hh );
 	}
-	addLine( g.lines[4].first, g.lines[4].second, popRoom, false, &undo );
+	made.push_back( addLine( g.lines[4].first, g.lines[4].second, popRoom, false, &undo ) );
 	for ( const RoomGeom::Txt& t : g.texts )
 	{
 		if ( t.s.isEmpty() )
@@ -10404,6 +10678,7 @@ void DrawTool::buildRoomLabel( const CCVector2d& cursor )
 		}
 		if ( ccPolyline* tx = addText( t.P, t.s, &undo ) )
 		{
+			made.push_back( tx );
 			tx->setMetaData( "qRezy.textAng", ang );
 			tx->setMetaData( "qRezy.textLevel", t.level );
 			tx->setMetaData( "qRezy.textH", hM * t.factor );
@@ -10413,12 +10688,24 @@ void DrawTool::buildRoomLabel( const CCVector2d& cursor )
 	if ( m_roomLab.leader )
 	{
 		const double rc = 0.2 * g.h; // kroužek Ø 5 cm při písmu 0,125 m
-		addPolyline( circlePts( m_lead0, rc ), popNum, false, false, &undo );
+		made.push_back( addPolyline( circlePts( m_lead0, rc ), popNum, false, false, &undo ) );
 		CCVector2d d = m_lead1 - m_lead0;
 		const CCVector2d s0 = d.norm() > rc ? m_lead0 + d * ( rc / d.norm() ) : m_lead0;
-		addPolyline( { s0, m_lead1, g.leftMid }, popRoom, false, false, &undo );
+		made.push_back( addPolyline( { s0, m_lead1, g.leftMid }, popRoom, false, false, &undo ) );
 	}
-	pushUndo( std::move( undo ) );
+	// všechny části popisu drží pohromadě (výběr jedné = celý popis)
+	for ( ccPolyline* p : made )
+	{
+		if ( p )
+		{
+			p->setMetaData( "qRezy.roomLabelId", labelId );
+		}
+	}
+	if ( extUndo )
+	{
+		return;
+	}
+	pushUndo( std::move( ownUndo ) );
 	m_flash = QStringLiteral( "Popis místnosti %1 umístěn" ).arg( m_roomLab.number );
 	m_roomPlacing = false;
 	m_step = 0;
@@ -10517,6 +10804,64 @@ void DrawTool::setSnapOn( bool on )
 	updateTip();
 	redrawOverlay();
 	Q_EMIT snapOnChanged( on );
+}
+
+void DrawTool::testRoom()
+{
+	// samotest popisu místnosti: postavit, přesunout celý (výběr jedné části), upravit podlahu
+	setMode( Mode::RoomLabel );
+	m_roomLab = RoomLabelData();
+	m_roomLab.number = QStringLiteral( "103" );
+	m_roomLab.floor = QStringLiteral( "1.000" );
+	m_roomLab.height = QStringLiteral( "2.650" );
+	m_roomLab.area = QStringLiteral( "6.31" );
+	m_roomLab.name = QStringLiteral( "Stodola" );
+	m_roomLab.floorBpv = 1.0;
+	m_roomPolyLab = { CCVector2d( 1, 1 ) * m_scale, CCVector2d( 5, 1 ) * m_scale, CCVector2d( 5, 4 ) * m_scale, CCVector2d( 1, 4 ) * m_scale };
+	buildRoomLabel( CCVector2d( 3, 2.5 ) * m_scale );
+	ccHObject* g = drawingGroup( false );
+	ccPolyline* frame = nullptr;
+	for ( unsigned i = 0; g && i < g->getChildrenNumber(); ++i )
+	{
+		if ( g->getChild( i )->hasMetaData( "qRezy.roomCursor" ) )
+			frame = static_cast<ccPolyline*>( g->getChild( i ) );
+	}
+	if ( !frame )
+	{
+		fprintf( stderr, "[testRoom] FAIL: rámeček nenalezen\n" );
+		return;
+	}
+	const int id = frame->getMetaData( "qRezy.roomLabelId" ).toInt();
+	setSelection( { frame } );
+	fprintf( stderr, "[testRoom] id=%d casti=%zu vybrano=%zu vrcholu=%u\n", id, roomLabelParts( id ).size(), m_selSet.size(), frame->size() );
+	const std::vector<CCVector2d> before = polyPoints( frame );
+	UndoItem u;
+	for ( ccPolyline* p : m_selSet )
+		translateItem( p, CCVector2d( 2, 1 ) * m_scale, false, &u );
+	pushUndo( std::move( u ) );
+	const std::vector<CCVector2d> after = polyPoints( frame );
+	bool same = before.size() == after.size();
+	for ( size_t k = 0; same && k < before.size(); ++k )
+		same = ( ( after[k] - before[k] ) - CCVector2d( 2, 1 ) * m_scale ).norm() < 1e-6;
+	fprintf( stderr, "[testRoom] presun ramecku vsech vrcholu: %s\n", same ? "OK" : "FAIL" );
+	RoomLabelData d = m_roomLab;
+	d.floor = QStringLiteral( "1.200" );
+	d.floorBpv = 1.2;
+	const bool ok = rebuildRoomLabel( id, d );
+	double fl = -1;
+	for ( ccPolyline* p : roomLabelParts( id ) )
+		if ( p->hasMetaData( "qRezy.roomFloor" ) )
+			fl = p->getMetaData( "qRezy.roomFloor" ).toDouble();
+	fprintf( stderr, "[testRoom] uprava=%d casti=%zu podlaha=%.3f\n", ok ? 1 : 0, roomLabelParts( id ).size(), fl );
+	double z0 = 0, z1 = 0, z2 = 0;
+	z0 = 100.0;
+	heightsFromText( 1, QStringLiteral( "Vp=2080" ), z0, z1, z2, 0.0 );
+	fprintf( stderr, "[testRoom] Vp=2080 -> %.3f ; okno: ", z1 );
+	z0 = 100.0;
+	heightsFromText( 0, QStringLiteral( "1500(900)" ), z0, z1, z2, 0.0 );
+	fprintf( stderr, "parapet %.3f nadprazi %.3f\n", z1, z2 );
+	fflush( stderr );
+	redraw2D();
 }
 
 void DrawTool::testOffset()

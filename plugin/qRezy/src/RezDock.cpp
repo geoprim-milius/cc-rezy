@@ -236,6 +236,7 @@ RezDock::RezDock( ccMainAppInterface* app, QWidget* parent )
 			m_toolGroup->setExclusive( true );
 		}
 	} );
+	connect( m_draw, &DrawTool::roomLabelEditRequested, this, [this]( int id, const DrawTool::RoomLabelData& d ) { roomLabelDialog( &d, id ); } );
 	connect( m_draw, &DrawTool::rotateViewRequested, this, [this]( double a ) { m_viewAngle = a; topView(); storeState( true ); focusView(); } ); // natočení hned do projektu (i při uložení přes CC)
 	connect( m_draw, &DrawTool::show3DRequested, this, [this]( double x, double y, double z ) { m_draw->clearPin(); show3DAt( x, y, z, true ); } );
 	connect( m_draw, &DrawTool::sectionDefined, this, &RezDock::createSection );
@@ -501,7 +502,7 @@ void RezDock::buildPanel()
 	m_roomLevelsChk->setToolTip( QStringLiteral( "V řezu / pohledu čárkovaně podlaha (zeleně) a strop (oranžově) místností, které řez protíná – ze všech pater, z popisů místností (jen nové popisy s uloženým obrysem). Převzít jdou přes Převzít z reference." ) );
 	m_roomLevelsChk->setChecked( QSettings().value( QStringLiteral( "qRezy/roomLevels" ), false ).toBool() );
 	m_roomLevelsLabel = new QLabel( QStringLiteral( "Místnosti:" ) );
-	m_openLevelsChk = new QCheckBox( QStringLiteral( "parapety a nadpraží oken a dveří" ) );
+	m_openLevelsChk = new QCheckBox( QStringLiteral( "parapety, nadpraží a překlady" ) );
 	m_openLevelsChk->setToolTip( QStringLiteral( "V řezu čárkovaně parapet (modře) a nadpraží (fialově) oken a dveří, kterými řez prochází – z výšek změřených při zadání okna / dveří "
 	                                             "(jen otvory zadané od verze 1.54). Na čáry jde přichytávat (Úrovně místností) a převzít je přes Převzít z reference." ) );
 	m_openLevelsChk->setChecked( QSettings().value( QStringLiteral( "qRezy/openLevels" ), true ).toBool() );
@@ -2371,6 +2372,38 @@ void RezDock::applyRoomLevels()
 		for ( unsigned i = 0; i < group->getChildrenNumber(); ++i )
 		{
 			ccHObject* ch = group->getChild( i );
+			// překlad: text „Vp=…“ s uloženou výškou → krátká čára (30 cm) v řezu, který vede u textu
+			if ( opens && si.kind == 0 && ch->getMetaData( "qRezy.hKind" ).toInt() == 1 && ch->hasMetaData( "qRezy.hZ1" ) && ch->isA( CC_TYPES::POLY_LINE ) )
+			{
+				auto* tp = static_cast<ccPolyline*>( ch );
+				if ( tp->size() > 0 )
+				{
+					const CCVector3d A = CCVector3d::fromArray( tp->getPoint( 0 )->u );
+					const double ang = ch->getMetaData( "qRezy.textAng" ).toDouble();
+					const double th = ch->hasMetaData( "qRezy.textH" ) ? ch->getMetaData( "qRezy.textH" ).toDouble() : 0.125;
+					const QString txt = ch->getMetaData( "qRezy.text" ).toString();
+					const CCVector3d Cn = A + CCVector3d( std::cos( ang ), std::sin( ang ), 0.0 ) * ( 0.4 * th * sc * txt.size() ); // střed textu
+					const CCVector3d Cxy( Cn.x, Cn.y, 0.0 );
+					const double s0 = Cxy.dot( Nh ) - ( dPlane - f.O.z * f.N.z );
+					if ( std::abs( s0 ) <= 0.6 * sc )
+					{
+						const double u = ( Cxy - f.O ).dot( f.U );
+						DrawTool::RoomLevel r;
+						r.opening = true;
+						r.lintel = true;
+						r.hasFloor = false;
+						r.hasCeil = true;
+						r.u0 = u - 0.15 * sc;
+						r.u1 = u + 0.15 * sc;
+						r.vCeil = c->toLocal3d( CCVector3d( 0, 0, ch->getMetaData( "qRezy.hZ1" ).toDouble() ) ).z - f.O.z;
+						r.vFloor = r.vCeil;
+						r.label = QString( txt ).replace( '=', ' ' );
+						r.src = tp;
+						out.push_back( r );
+					}
+				}
+				continue;
+			}
 			// otvor (okno / dveře) s uloženými výškami: jen v řezu, kterým otvor prochází
 			if ( opens && si.kind == 0 && ch->hasMetaData( "qRezy.openA" ) && ch->hasMetaData( "qRezy.openZHead" ) )
 			{
@@ -4816,7 +4849,16 @@ void RezDock::writeAuxHeight( const QString& text, int kind, double atX, double 
 			activateView( m_lastPlan );
 		}
 		const bool win = m_draw->doorPendingKind() == 1;
-		if ( m_draw->writeDoorHeight( text, m_auxZ0, win ? m_auxZ1 : std::numeric_limits<double>::quiet_NaN(), win ? m_auxZ2 : m_auxZ1 ) )
+		// výšky podle textu (i po editaci v pomocném řezu)
+		double z0 = m_auxZ0;
+		double z1 = m_auxZ1;
+		double z2 = m_auxZ2;
+		if ( !DrawTool::heightsFromText( win ? 0 : 6, text, z0, z1, z2, m_zero->value() ) )
+		{
+			z1 = m_auxZ1;
+			z2 = m_auxZ2;
+		}
+		if ( m_draw->writeDoorHeight( text, z0, win ? z1 : std::numeric_limits<double>::quiet_NaN(), win ? z2 : z1 ) )
 		{
 			m_app->dispToConsole( QStringLiteral( "[Řezy] Výška %1 zapsána pod šířku otvoru." ).arg( text ) );
 			return;
@@ -4867,15 +4909,30 @@ void RezDock::writeAuxHeight( const QString& text, int kind, double atX, double 
 		m_app->dispToConsole( QStringLiteral( "[Řezy] Trám %1: klikněte začátek odkazové čáry a lom." ).arg( text ) );
 		return;
 	}
-	if ( st.value( QStringLiteral( "qRezy/auxWriteManual" ), false ).toBool() )
+	// vždy ručně (od v1.56): text visí na kurzoru, uživatel ho položí klikem; k textu se uloží výšky
+	// (podle textu – i po editaci; překlad pak ukáže v řezu krátkou čáru u textu)
+	QVariantMap meta;
 	{
-		// ručně: text visí na kurzoru, uživatel ho položí klikem
-		m_draw->startPlaceText( text, ang, level );
-		m_app->dispToConsole( QStringLiteral( "[Řezy] Umístěte text %1 klikem do půdorysu." ).arg( text ) );
-		return;
+		double z0 = m_auxZ0;
+		double z1 = m_auxZ1;
+		double z2 = m_auxZ2;
+		const bool ok = DrawTool::heightsFromText( kind, text, z0, z1, z2, m_zero->value() );
+		if ( !ok )
+		{
+			z0 = m_auxZ0;
+			z1 = m_auxZ1;
+			z2 = m_auxZ2;
+			m_app->dispToConsole( QStringLiteral( "[Řezy] Text %1 nejde přečíst jako výšku – uložena změřená výška." ).arg( text ) );
+		}
+		meta.insert( QStringLiteral( "qRezy.hKind" ), kind );
+		meta.insert( QStringLiteral( "qRezy.hZ0" ), z0 );
+		meta.insert( QStringLiteral( "qRezy.hZ1" ), z1 );
+		meta.insert( QStringLiteral( "qRezy.hZ2" ), z2 );
+		meta.insert( QStringLiteral( "qRezy.hZero" ), m_zero->value() );
 	}
-	m_draw->addTextAt( P, text, ang, level );
-	m_app->dispToConsole( QStringLiteral( "[Řezy] Do půdorysu zapsáno %1 (hladina %2)." ).arg( text ).arg( level ) );
+	Q_UNUSED( P );
+	m_draw->startPlaceText( text, ang, level, meta );
+	m_app->dispToConsole( QStringLiteral( "[Řezy] Umístěte text %1 klikem do půdorysu." ).arg( text ) );
 }
 
 void RezDock::transferDrawing()
@@ -5945,16 +6002,23 @@ void RezDock::editSymbology()
 	refresh3DLines();
 }
 
-void RezDock::roomLabelDialog()
+void RezDock::roomLabelDialog( const DrawTool::RoomLabelData* init, int editId )
 {
 	QSettings st;
-	const double floorBpv = std::round( m_auxZ0 * 100.0 ) / 100.0;
-	const double clear = std::round( ( m_auxZ1 - m_auxZ0 ) * 100.0 ) / 100.0;
-	const double area = m_draw->roomArea();
+	const bool edit = init && editId > 0;
+	double floorBpv = std::round( m_auxZ0 * 100.0 ) / 100.0;
+	double clear = std::round( ( m_auxZ1 - m_auxZ0 ) * 100.0 ) / 100.0;
+	double area = m_draw->roomArea();
+	if ( edit )
+	{
+		floorBpv = std::isfinite( init->floorBpv ) ? init->floorBpv : init->floor.toDouble();
+		clear = QString( init->height ).replace( ',', '.' ).toDouble();
+		area = QString( init->area ).replace( ',', '.' ).toDouble();
+	}
 	QDialog dlg( this );
-	dlg.setWindowTitle( QStringLiteral( "Popis místnosti" ) );
+	dlg.setWindowTitle( edit ? QStringLiteral( "Upravit popis místnosti" ) : QStringLiteral( "Popis místnosti" ) );
 	auto* form = new QFormLayout( &dlg );
-	auto* num = new QLineEdit( st.value( QStringLiteral( "qRezy/roomNext" ), QStringLiteral( "101" ) ).toString() );
+	auto* num = new QLineEdit( edit ? init->number : st.value( QStringLiteral( "qRezy/roomNext" ), QStringLiteral( "101" ) ).toString() );
 	// podlaha: Bpv, nebo místní výška vůči ±0,000 (obojí v m na cm, 3 desetinná místa)
 	const double zero = m_zero ? m_zero->value() : 0.0;
 	auto floorText = [floorBpv, zero]( bool local ) -> QString
@@ -5973,14 +6037,15 @@ void RezDock::roomLabelDialog()
 	auto* floMode = new QComboBox;
 	floMode->addItem( QStringLiteral( "Bpv" ) );
 	floMode->addItem( QStringLiteral( "místní (±0,000 = %1)" ).arg( QString::number( zero, 'f', 3 ) ) );
-	floMode->setCurrentIndex( st.value( QStringLiteral( "qRezy/roomFloorLocal" ), false ).toBool() ? 1 : 0 );
-	auto* flo = new QLineEdit( floorText( floMode->currentIndex() == 1 ) );
+	floMode->setCurrentIndex( ( edit ? init->floorLocal : st.value( QStringLiteral( "qRezy/roomFloorLocal" ), false ).toBool() ) ? 1 : 0 );
+	auto* flo = new QLineEdit( edit ? init->floor : floorText( floMode->currentIndex() == 1 ) );
 	connect( floMode, qOverload<int>( &QComboBox::currentIndexChanged ), flo, [flo, floorText]( int i ) { flo->setText( floorText( i == 1 ) ); } );
-	auto* hei = new QLineEdit( QString::number( std::abs( clear ), 'f', 3 ) );
-	auto* are = new QLineEdit( area > 0 ? QString::number( area, 'f', 2 ) : QStringLiteral( "X.XX" ) );
-	auto* nam = new QLineEdit;
+	auto* hei = new QLineEdit( edit ? init->height : QString::number( std::abs( clear ), 'f', 3 ) );
+	auto* are = new QLineEdit( edit ? init->area : ( area > 0 ? QString::number( area, 'f', 2 ) : QStringLiteral( "X.XX" ) ) );
+	auto* nam = new QLineEdit( edit ? init->name : QString() );
 	auto* lead = new QCheckBox( QStringLiteral( "umístit mimo místnost (kroužek a odkazová čára)" ) );
-	lead->setChecked( st.value( QStringLiteral( "qRezy/roomLeader" ), false ).toBool() );
+	lead->setChecked( edit ? init->leader : st.value( QStringLiteral( "qRezy/roomLeader" ), false ).toBool() );
+	lead->setEnabled( !edit ); // u úpravy zůstává umístění (odkazová čára) jak bylo
 	form->addRow( QStringLiteral( "Číslo místnosti" ), num );
 	form->addRow( QStringLiteral( "Výška podlahy" ), floMode );
 	form->addRow( QStringLiteral( "Podlaha [m]" ), flo );
@@ -5988,9 +6053,13 @@ void RezDock::roomLabelDialog()
 	form->addRow( QStringLiteral( "Výměra [m²]" ), are );
 	form->addRow( QStringLiteral( "Název" ), nam );
 	form->addRow( lead );
-	if ( area <= 0 )
+	if ( area <= 0 && !edit )
 	{
 		form->addRow( new QLabel( QStringLiteral( "Obrys místnosti z nakreslených čar se nenašel (místnost není uzavřená) – výměru doplňte." ) ) );
+	}
+	if ( edit )
+	{
+		form->addRow( new QLabel( QStringLiteral( "<small>Podlaha a světlá výška se uloží i pro čáry podlahy a stropu v řezech a v pomocném řezu.</small>" ) ) );
 	}
 	auto* bb = new QDialogButtonBox( QDialogButtonBox::Ok | QDialogButtonBox::Cancel );
 	form->addRow( bb );
@@ -5999,7 +6068,10 @@ void RezDock::roomLabelDialog()
 	nam->setFocus();
 	if ( dlg.exec() != QDialog::Accepted )
 	{
-		m_draw->clearDoorPending();
+		if ( !edit )
+		{
+			m_draw->clearDoorPending();
+		}
 		return;
 	}
 	DrawTool::RoomLabelData d;
@@ -6009,6 +6081,28 @@ void RezDock::roomLabelDialog()
 	d.area = are->text().trimmed();
 	d.name = nam->text().trimmed();
 	d.leader = lead->isChecked();
+	d.floorLocal = floMode->currentIndex() == 1;
+	{
+		// podlaha Bpv pro řezy: místní výška (±0,000) se přepočte
+		QString t = d.floor;
+		t.replace( ',', '.' ).replace( QChar( 0x00B1 ), QString() );
+		t.remove( QRegularExpression( QStringLiteral( "[^0-9.+\\-]" ) ) );
+		bool ok = false;
+		const double v = t.toDouble( &ok );
+		if ( ok )
+		{
+			d.floorBpv = d.floorLocal ? zero + v : v;
+		}
+	}
+	if ( edit )
+	{
+		if ( m_draw->rebuildRoomLabel( editId, d ) )
+		{
+			applyRoomLevels();
+			m_app->dispToConsole( QStringLiteral( "[Řezy] Popis místnosti %1 upraven." ).arg( d.number ) );
+		}
+		return;
+	}
 	st.setValue( QStringLiteral( "qRezy/roomLeader" ), d.leader );
 	st.setValue( QStringLiteral( "qRezy/roomFloorLocal" ), floMode->currentIndex() == 1 );
 	{
@@ -6066,6 +6160,15 @@ void RezDock::selfTest()
 	QTimer::singleShot( 2000, this, [this, mark]()
 	{
 		m_drawAct->setChecked( true );
+		if ( !qEnvironmentVariableIsEmpty( "QREZY_TEST_ROOM" ) )
+		{
+			QTimer::singleShot( 2000, this, [this, mark]()
+			{
+				m_draw->testRoom();
+				mark( QStringLiteral( "room.ready" ) );
+			} );
+			return;
+		}
 		if ( !qEnvironmentVariableIsEmpty( "QREZY_TEST_OFFSET" ) )
 		{
 			QTimer::singleShot( 2000, this, [this, mark]()
