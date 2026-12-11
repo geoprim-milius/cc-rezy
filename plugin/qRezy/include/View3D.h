@@ -97,6 +97,16 @@ public:
 		QString name;
 	};
 	void setFloorMarks( const std::vector<FloorMark>& marks );
+	//! popisy místností (obrys lokálně, podlaha a strop v Bpv) → v pomocném řezu čáry podlahy a stropu místností, které řez protíná
+	struct RoomMark
+	{
+		std::vector<CCVector2d> poly;
+		double zFloorG = 0.0;
+		double zCeilG = 0.0;
+		bool hasCeil = false;
+		QString label;
+	};
+	void setRoomMarks( const std::vector<RoomMark>& rooms );
 
 Q_SIGNALS:
 	//! zapnuté „čáry“ po změnách výkresu, kdy byly vypnuté → přepočítat
@@ -206,6 +216,16 @@ private:
 	std::vector<class QCheckBox*> m_storeyChecks;
 	QStringList m_storeyNames;
 	ccHObject* m_storeyGroup = nullptr;
+	std::vector<RoomMark> m_roomMarks;
+	class QCheckBox* m_roomChk = nullptr; //!< pomocný řez: čáry podlah a stropů místností
+	//! úrovně, na které se v pomocném řezu přichytává klik (podlahy pater, podlahy a stropy místností, def. podlaha)
+	struct SnapLevel
+	{
+		double zL; //!< výška (lokálně)
+		double u0, u1; //!< rozsah podél řezu (od m_auxA po m_auxU)
+	};
+	std::vector<SnapLevel> m_snapLevels;
+	mutable bool m_auxSnapped = false; //!< poslední auxPoint se přichytil na úroveň
 	void rebuildStoreyChecks();
 	void updateStoreyLines();
 	void updateFloorMarks();

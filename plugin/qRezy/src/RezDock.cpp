@@ -3557,6 +3557,46 @@ bool RezDock::ensure3D( bool aux )
 	return ok;
 }
 
+void RezDock::pushRoomMarks( View3D* v ) const
+{
+	// popisy místností s obrysem a podlahou → čáry podlahy a stropu v pomocném řezu (různé úrovně podlah v patře)
+	if ( !v || !m_draw )
+	{
+		return;
+	}
+	std::vector<View3D::RoomMark> out;
+	if ( ccHObject* group = m_draw->drawingGroup( false ) )
+	{
+		for ( unsigned i = 0; i < group->getChildrenNumber(); ++i )
+		{
+			ccHObject* ch = group->getChild( i );
+			if ( !ch->hasMetaData( "qRezy.roomPoly" ) || !ch->hasMetaData( "qRezy.roomFloor" ) )
+			{
+				continue;
+			}
+			View3D::RoomMark rm;
+			for ( const QString& t : ch->getMetaData( "qRezy.roomPoly" ).toString().split( ';', Qt::SkipEmptyParts ) )
+			{
+				const QStringList xy = t.split( ' ', Qt::SkipEmptyParts );
+				if ( xy.size() == 2 )
+				{
+					rm.poly.emplace_back( xy[0].toDouble(), xy[1].toDouble() );
+				}
+			}
+			if ( rm.poly.size() < 3 )
+			{
+				continue;
+			}
+			rm.zFloorG = ch->getMetaData( "qRezy.roomFloor" ).toDouble();
+			rm.hasCeil = ch->hasMetaData( "qRezy.roomHeight" );
+			rm.zCeilG = rm.zFloorG + ( rm.hasCeil ? ch->getMetaData( "qRezy.roomHeight" ).toDouble() : 0.0 );
+			rm.label = ch->getMetaData( "qRezy.roomNo" ).toString();
+			out.push_back( std::move( rm ) );
+		}
+	}
+	v->setRoomMarks( out );
+}
+
 void RezDock::pushFloorMarks( View3D* v ) const
 {
 	if ( !v )
@@ -5369,6 +5409,7 @@ void RezDock::createSection( int kind, double ax, double ay, double bx, double b
 		{
 			m_auxPA = CCVector2d( ax, ay );
 			m_auxPB = CCVector2d( bx, by );
+			pushRoomMarks( m_viewAux );
 			m_viewAux->auxSection( CCVector3d( ax, ay, 0 ), CCVector3d( bx, by, 0 ), CCVector3d( N.x, N.y, 0 ), planZLocal(), m_zero->value(), m_thickness->value() );
 			refresh3DLines(); // stopa pomocného řezu v 3D náhledu
 		}

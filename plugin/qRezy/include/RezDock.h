@@ -140,6 +140,7 @@ private:
 	//! výška bodu pod kurzorem v hlavním okně (bod mračna nejblíž k oku v ořezu)
 	bool probePoint( const QPoint& pos, CCVector3d& P, QString& text );
 	class QAction* m_probeAct = nullptr;
+	void pushRoomMarks( View3D* v ) const;
 	void pushFloorMarks( View3D* v ) const; //!< značky podlah pater na posuvník Výška a ±0,000
 	class QTimer* m_slabTimer = nullptr;
 	void updateLabels();

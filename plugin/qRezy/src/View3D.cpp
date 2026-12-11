@@ -488,6 +488,18 @@ View3D::View3D( ccMainAppInterface* app, QWidget* parent, bool auxOnly )
 		m_storeyLay = new QVBoxLayout;
 		m_storeyLay->setContentsMargins( 0, 0, 0, 0 );
 		m_storeyLay->setSpacing( 0 );
+		m_roomChk = new QCheckBox( QStringLiteral( "místnosti" ) );
+		m_roomChk->setStyleSheet( QStringLiteral( "QCheckBox { color: #00be5a; font-weight: bold; }" ) );
+		m_roomChk->setToolTip( QStringLiteral( "Podlaha (zeleně) a strop (oranžově) místností s popisem, které pomocný řez protíná – i různé úrovně podlah v patře. "
+		                                       "Na čáry podlah a stropů (i pater) se klik přichytí; Shift = bez přichycení." ) );
+		m_roomChk->setFocusPolicy( Qt::NoFocus );
+		m_roomChk->setChecked( QSettings().value( QStringLiteral( "qRezy/auxRooms" ), true ).toBool() );
+		connect( m_roomChk, &QCheckBox::toggled, this, [this]( bool on )
+		{
+			QSettings().setValue( QStringLiteral( "qRezy/auxRooms" ), on );
+			updateStoreyLines();
+		} );
+		modeLay->addWidget( m_roomChk );
 		modeLay->addLayout( m_storeyLay );
 		modeLay->addStretch( 1 );
 		wl->addStretch( 1 );
@@ -1498,6 +1510,49 @@ bool View3D::auxPoint( const QPoint& pos, CCVector3d& P ) const
 	}
 	// průmět do roviny řezu
 	P = Q - m_auxN * ( ( Q - m_auxA ).dot( m_auxN ) );
+	// přichycení na čáru podlahy / stropu (místnosti, patra, definovaná podlaha) do ~8 px; Shift = bez přichycení
+	m_auxSnapped = false;
+	if ( !( QApplication::keyboardModifiers() & Qt::ShiftModifier ) )
+	{
+		CCVector3d S0;
+		CCVector3d S1;
+		const CCVector3d P1( P.x, P.y, P.z + m_scale ); // 1 m výš → pixely na metr
+		if ( cam.project( P, S0 ) && cam.project( P1, S1 ) )
+		{
+			const double pxPerUnit = std::abs( S1.y - S0.y );
+			const double tolPx = 8.0 * m_win->getDevicePixelRatio();
+			const double u = ( P - m_auxA ).dot( m_auxU );
+			const double uTol = 0.2 * m_scale;
+			double best = tolPx;
+			double bestZ = 0.0;
+			auto test = [&]( double zL, double u0, double u1 )
+			{
+				if ( u < u0 - uTol || u > u1 + uTol || pxPerUnit < 1e-9 )
+				{
+					return;
+				}
+				const double d = std::abs( P.z - zL ) / m_scale * pxPerUnit;
+				if ( d < best )
+				{
+					best = d;
+					bestZ = zL;
+					m_auxSnapped = true;
+				}
+			};
+			for ( const SnapLevel& L : m_snapLevels )
+			{
+				test( L.zL, L.u0, L.u1 );
+			}
+			if ( m_hasFloor )
+			{
+				test( m_floorZ, -1e300, 1e300 );
+			}
+			if ( m_auxSnapped )
+			{
+				P.z = bestZ;
+			}
+		}
+	}
 	return true;
 }
 
@@ -1545,6 +1600,12 @@ namespace
 	// barvy čar podlah pater (ne zelená – ta je Def. podlahy)
 	const QColor StoreyColors[] = { QColor( 255, 140, 0 ), QColor( 0, 190, 255 ), QColor( 230, 60, 200 ), QColor( 240, 220, 0 ), QColor( 90, 110, 255 ), QColor( 230, 60, 60 ) };
 	QColor storeyColor( size_t i ) { return StoreyColors[i % ( sizeof( StoreyColors ) / sizeof( StoreyColors[0] ) )]; }
+}
+
+void View3D::setRoomMarks( const std::vector<RoomMark>& rooms )
+{
+	m_roomMarks = rooms;
+	updateStoreyLines();
 }
 
 void View3D::rebuildStoreyChecks()
@@ -1611,6 +1672,7 @@ void View3D::updateStoreyLines()
 		delete m_storeyGroup;
 		m_storeyGroup = nullptr;
 	}
+	m_snapLevels.clear();
 	if ( !m_aux || !m_clone )
 	{
 		winRedraw();
@@ -1618,6 +1680,65 @@ void View3D::updateStoreyLines()
 	}
 	const double sc = m_scale;
 	const CCVector3d F = m_auxN * ( 2.0 * sc ); // před mračnem
+	auto addLine = [this, &F]( const CCVector3d& P0, const CCVector3d& P1, const ccColor::Rgb& col )
+	{
+		auto* verts = new ccPointCloud( "v" );
+		verts->reserve( 2 );
+		verts->addPoint( ( P0 + F ).toFloat() );
+		verts->addPoint( ( P1 + F ).toFloat() );
+		verts->setEnabled( false );
+		auto* line = new ccPolyline( verts );
+		line->addChild( verts );
+		line->addPointIndex( 0, 2 );
+		line->setColor( col );
+		line->showColors( true );
+		line->setWidth( 2 );
+		if ( !m_storeyGroup )
+		{
+			m_storeyGroup = new ccHObject( "storeys" );
+		}
+		m_storeyGroup->addChild( line );
+	};
+	// místnosti: průsečíky obrysu s rovinou pomocného řezu → úseky podlahy a stropu
+	if ( m_roomChk && m_roomChk->isChecked() )
+	{
+		const CCVector2d A2( m_auxA.x, m_auxA.y );
+		const CCVector2d n2( m_auxN.x, m_auxN.y );
+		const CCVector2d u2( m_auxU.x, m_auxU.y );
+		for ( const RoomMark& rm : m_roomMarks )
+		{
+			std::vector<double> us;
+			for ( size_t k = 0; k < rm.poly.size(); ++k )
+			{
+				const CCVector2d& a = rm.poly[k];
+				const CCVector2d& b = rm.poly[( k + 1 ) % rm.poly.size()];
+				const double sa = ( a - A2 ).dot( n2 );
+				const double sb = ( b - A2 ).dot( n2 );
+				if ( ( sa < 0 ) == ( sb < 0 ) )
+				{
+					continue;
+				}
+				const CCVector2d p = a + ( b - a ) * ( sa / ( sa - sb ) );
+				us.push_back( ( p - A2 ).dot( u2 ) );
+			}
+			std::sort( us.begin(), us.end() );
+			const double zF = m_clone->toLocal3d( CCVector3d( 0, 0, rm.zFloorG ) ).z;
+			const double zC = m_clone->toLocal3d( CCVector3d( 0, 0, rm.zCeilG ) ).z;
+			for ( size_t k = 0; k + 1 < us.size(); k += 2 )
+			{
+				const CCVector3d B0( m_auxA.x, m_auxA.y, 0.0 );
+				const CCVector3d P0 = B0 + m_auxU * us[k];
+				const CCVector3d P1 = B0 + m_auxU * us[k + 1];
+				addLine( CCVector3d( P0.x, P0.y, zF ), CCVector3d( P1.x, P1.y, zF ), ccColor::Rgb( 0, 190, 90 ) );
+				m_snapLevels.push_back( { zF, us[k], us[k + 1] } );
+				if ( rm.hasCeil )
+				{
+					addLine( CCVector3d( P0.x, P0.y, zC ), CCVector3d( P1.x, P1.y, zC ), ccColor::Rgb( 230, 130, 0 ) );
+					m_snapLevels.push_back( { zC, us[k], us[k + 1] } );
+				}
+			}
+		}
+	}
 	for ( size_t i = 0; i < m_storeyChecks.size() && i < m_floorMarks.size(); ++i )
 	{
 		if ( !m_storeyChecks[i]->isChecked() )
@@ -1625,6 +1746,7 @@ void View3D::updateStoreyLines()
 			continue;
 		}
 		const double zL = m_clone->toLocal3d( CCVector3d( 0, 0, m_floorMarks[i].zG ) ).z;
+		m_snapLevels.push_back( { zL, -1e300, 1e300 } );
 		const CCVector3d A0( m_auxA.x, m_auxA.y, zL );
 		auto* verts = new ccPointCloud( "v" );
 		verts->reserve( 2 );
@@ -2386,7 +2508,7 @@ void View3D::updateCross( const QPoint& pos, bool show )
 		auto* verts = static_cast<ccPointCloud*>( m_cross[i]->getAssociatedCloud() );
 		*const_cast<CCVector3*>( verts->getPointPersistentPtr( 0 ) ) = ends[i][0];
 		*const_cast<CCVector3*>( verts->getPointPersistentPtr( 1 ) ) = ends[i][1];
-		m_cross[i]->setColor( col );
+		m_cross[i]->setColor( m_aux && m_auxSnapped ? ccColor::Rgb( 0, 200, 90 ) : col ); // přichyceno na podlahu / strop = zeleně
 		m_cross[i]->setEnabled( true );
 	}
 }
