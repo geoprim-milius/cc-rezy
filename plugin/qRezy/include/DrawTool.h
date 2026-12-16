@@ -867,6 +867,7 @@ private:
 	std::vector<CCVector2d> circlePts( const CCVector2d& c, double r ) const;
 	void buildRoomLabel( const CCVector2d& cursor, UndoItem* extUndo = nullptr, int reuseId = -1 );
 	int nextRoomLabelId();
+	void ensureParkWin();
 	std::vector<ccPolyline*> roomLabelParts( int id );
 	int m_doorKind = 0;
 	ccPolyline* m_doorHeightTx = nullptr; //!< naposled zapsaný text výšky čekajícího otvoru (C = přeměřit → přepíše se)

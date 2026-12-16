@@ -475,10 +475,9 @@ bool DrawTool::start( ccGenericPointCloud* cloud )
 	{
 		w->setFocus();
 	}
-	if ( !m_parkWin && m_app )
+	if ( m_lineLayerOn )
 	{
-		// odstavné okno pro rychlé kreslení čar vytvořit hned (ne uprostřed kreslení)
-		m_app->createGLWindow( m_parkWin, m_parkWidget );
+		ensureParkWin(); // odstavné okno pro rychlé kreslení čar vytvořit hned (ne uprostřed kreslení)
 	}
 	m_layer = new RezLayer;
 	m_layer->setDisplay( m_win );
@@ -5566,10 +5565,7 @@ void DrawTool::parkLines()
 		}
 		return;
 	}
-	if ( !m_parkWin && m_app )
-	{
-		m_app->createGLWindow( m_parkWin, m_parkWidget ); // nikdy se neukáže ani nekreslí
-	}
+	ensureParkWin();
 	if ( !m_parkWin )
 	{
 		return;
@@ -10521,6 +10517,24 @@ void DrawTool::startRoomPlace( const RoomLabelData& d )
 	updateStatus();
 	updateTip();
 	redraw2D();
+}
+
+void DrawTool::ensureParkWin()
+{
+	// odstavné okno (rychlé kreslení čar) – samostatné okno bez rodiče; nesmí se nikdy ukázat
+	// (na Windows se ukázalo jako černá čára přes celou obrazovku)
+	if ( m_parkWin || !m_app )
+	{
+		return;
+	}
+	m_app->createGLWindow( m_parkWin, m_parkWidget );
+	if ( m_parkWidget )
+	{
+		m_parkWidget->setAttribute( Qt::WA_DontShowOnScreen, true );
+		m_parkWidget->setWindowFlags( Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput );
+		m_parkWidget->setGeometry( -32000, -32000, 1, 1 );
+		m_parkWidget->hide();
+	}
 }
 
 int DrawTool::nextRoomLabelId()
