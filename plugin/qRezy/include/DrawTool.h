@@ -353,6 +353,8 @@ public:
 	CCVector3d toGlobal( const CCVector2d& local ) const;
 
 Q_SIGNALS:
+	//! Ctrl+Shift+F12 – výpis oken aplikace do konzole a schránky
+	void diagRequested();
 	//! Upravit text (B) na popisu místnosti → RezDock otevře okno popisu předvyplněné; OK → rebuildRoomLabel
 	void roomLabelEditRequested( int id, const DrawTool::RoomLabelData& d );
 	void statusChanged( const QString& text );

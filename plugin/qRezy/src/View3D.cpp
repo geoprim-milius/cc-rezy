@@ -460,7 +460,7 @@ View3D::View3D( ccMainAppInterface* app, QWidget* parent, bool auxOnly )
 			{ 2, "Výška", "Výška – 2 kliky  →  2060" },
 			{ 0, "Okno", "Okno – 3 kliky (podlaha, parapet, horní hrana okna)  →  2300(850) = okno nad parapetem (parapet nad podlahou)" },
 			{ 4, "Podlaha", "Výška podlahy – 1 klik na podlahu  →  +0,150 (245,320) = relativně k ±0,000 a v Bpv" },
-			{ 5, "Trám", "Trám – 2 kliky na protilehlé rohy průřezu (spodní roh, horní roh u stropu)  →  250x(230) = šířka x (výška) v mm; umístění vždy ručně: začátek odkazové čáry, lom s textem" },
+			{ 5, "Trám", "Trám – 1. a 2. klik = hrana průřezu (šířka, může být šikmo), 3. klik = protější hrana (výška) → natočený obdélník; po 2 klicích Enter = protilehlé rohy (osově)  →  250x(230) = šířka x (výška) v mm; umístění vždy ručně: začátek odkazové čáry, lom s textem" },
 		};
 		int cur = QSettings().value( QStringLiteral( "qRezy/auxWriteMode" ), 0 ).toInt();
 		if ( cur < 0 || cur > 5 )
@@ -1578,7 +1578,7 @@ int View3D::measNeeded() const
 {
 	if ( beamMode() )
 	{
-		return 2; // trám: 2 rohy průřezu, definovaná podlaha se nepoužije
+		return 3; // trám: hrana průřezu (2 body) + protější hrana (3. bod); Enter už po 2 bodech = úhlopříčka (osově)
 	}
 	return floorMode() ? 1 : measTotal() - ( m_hasFloor ? 1 : 0 );
 }
@@ -1846,6 +1846,120 @@ QString View3D::floorText( const CCVector3d& P ) const
 	return QStringLiteral( "%1 (%2)" ).arg( r, QString::number( zG, 'f', 3 ).replace( '.', ',' ) );
 }
 
+std::vector<CCVector3d> View3D::beamRect( const std::vector<CCVector3d>& p, double* w, double* h ) const
+{
+	// 2 body = protilehlé rohy osově rovnoběžného obdélníku; 3 body = hrana AB + protější hrana přes C (natočený obdélník)
+	std::vector<CCVector3d> r;
+	if ( p.size() < 2 )
+	{
+		return r;
+	}
+	const CCVector3d Z( 0, 0, 1 );
+	auto uz = [this]( const CCVector3d& P ) { return CCVector2d( P.dot( m_auxU ), P.z ); };
+	const CCVector3d base = p[0] - m_auxU * p[0].dot( m_auxU ) - Z * p[0].z; // složka podél normály (hloubka řezu)
+	auto to3 = [this, &base, &Z]( const CCVector2d& q ) { return base + m_auxU * q.x + Z * q.y; };
+	const CCVector2d a = uz( p[0] );
+	const CCVector2d b = uz( p[1] );
+	if ( p.size() == 2 )
+	{
+		r = { to3( a ), to3( CCVector2d( b.x, a.y ) ), to3( b ), to3( CCVector2d( a.x, b.y ) ), to3( a ) };
+		if ( w )
+			*w = std::abs( b.x - a.x );
+		if ( h )
+			*h = std::abs( b.y - a.y );
+		return r;
+	}
+	const CCVector2d c = uz( p[2] );
+	CCVector2d d = b - a;
+	const double len = d.norm();
+	if ( len < 1e-9 )
+	{
+		return r;
+	}
+	d /= len;
+	const CCVector2d nrm( -d.y, d.x );
+	const double hh = ( c - a ).dot( nrm ); // se znaménkem – strana podle 3. bodu
+	r = { to3( a ), to3( b ), to3( b + nrm * hh ), to3( a + nrm * hh ), to3( a ) };
+	if ( w )
+		*w = len;
+	if ( h )
+		*h = std::abs( hh );
+	return r;
+}
+
+QString View3D::beamText3( const std::vector<CCVector3d>& p ) const
+{
+	double w = 0.0;
+	double h = 0.0;
+	if ( beamRect( p, &w, &h ).empty() )
+	{
+		return QString();
+	}
+	const int wi = static_cast<int>( std::lround( w / m_scale * 100.0 ) ) * 10;
+	const int hi = static_cast<int>( std::lround( h / m_scale * 100.0 ) ) * 10;
+	return QStringLiteral( "%1x(%2)" ).arg( wi ).arg( hi );
+}
+
+void View3D::setBeamPreview( const std::vector<CCVector3d>& p )
+{
+	if ( !m_win )
+	{
+		return;
+	}
+	clearMeasure();
+	double w = 0.0;
+	double h = 0.0;
+	const std::vector<CCVector3d> r = beamRect( p, &w, &h );
+	if ( r.size() < 2 )
+	{
+		winRedraw();
+		return;
+	}
+	const CCVector3d F = CCVector3d( m_auxN.x, m_auxN.y, 0.0 ) * ( 2.0 * m_scale ); // před mračnem
+	m_measGroup = new ccHObject( "beam" );
+	for ( size_t i = 0; i + 1 < r.size(); ++i )
+	{
+		auto* verts = new ccPointCloud( "v" );
+		verts->reserve( 2 );
+		verts->addPoint( ( r[i] + F ).toFloat() );
+		verts->addPoint( ( r[i + 1] + F ).toFloat() );
+		verts->setEnabled( false );
+		auto* poly = new ccPolyline( verts );
+		poly->addChild( verts );
+		poly->addPointIndex( 0, 2 );
+		poly->setColor( ccColor::Rgb( 255, 220, 0 ) );
+		poly->showColors( true );
+		poly->setWidth( 2 );
+		m_measGroup->addChild( poly );
+	}
+	m_measGroup->setDisplay_recursive( m_win );
+	m_win->addToOwnDB( m_measGroup );
+	if ( !m_measLayer )
+	{
+		m_measLayer = new RezLayer;
+		m_measLayer->setDisplay( m_win );
+		m_win->addToOwnDB( m_measLayer );
+	}
+	m_measLayer->items.clear();
+	auto f = []( double v ) { return QString::number( v, 'f', 3 ).replace( '.', ',' ); };
+	RezLayer::Item a;
+	a.P = ( r[0] + r[1] ) / 2.0 + F;
+	a.text = QStringLiteral( "š %1" ).arg( f( w / m_scale ) );
+	a.color = ccColor::Rgb( 255, 220, 0 );
+	a.background = true;
+	m_measLayer->items.push_back( a );
+	if ( r.size() >= 4 )
+	{
+		RezLayer::Item b;
+		b.P = ( r[1] + r[2] ) / 2.0 + F;
+		b.text = QStringLiteral( "v %1" ).arg( f( h / m_scale ) );
+		b.color = ccColor::Rgb( 255, 220, 0 );
+		b.background = true;
+		m_measLayer->items.push_back( b );
+	}
+	winRedraw();
+}
+
 QString View3D::beamText( const CCVector3d& A, const CCVector3d& B ) const
 {
 	// šířka vodorovně v rovině řezu, výška svisle; mm zaokrouhlené na cm
@@ -1955,13 +2069,17 @@ void View3D::updateMeasure( bool live )
 	}
 	else if ( beamMode() )
 	{
-		if ( full.size() >= 2 )
+		if ( full.size() >= 3 )
 		{
-			txt += QStringLiteral( "<br>→ <b>%1</b> – Enter = umístit do půdorysu (začátek odkazové čáry, lom)" ).arg( beamText( full[0], full[1] ) );
+			txt += QStringLiteral( "<br>→ <b>%1</b> (šířka × výška natočeného průřezu) – Enter = umístit do půdorysu (začátek odkazové čáry, lom)" ).arg( beamText3( full ) );
+		}
+		else if ( full.size() == 2 )
+		{
+			txt += QStringLiteral( "<br>→ <b>%1</b> (jako úhlopříčka) – Enter = umístit; nebo 3. klik na protější hranu = natočený trám" ).arg( beamText( full[0], full[1] ) );
 		}
 		else
 		{
-			txt += QStringLiteral( "<br>Trám: klikněte protilehlé rohy průřezu (spodní roh, horní roh u stropu), pak Enter." );
+			txt += QStringLiteral( "<br>Trám: 1. a 2. klik = hrana průřezu (šířka, i šikmo), 3. klik = protější hrana (výška), Enter. Po 2 klicích Enter = protilehlé rohy (osově)." );
 		}
 	}
 	else if ( floorMode() )
@@ -1974,7 +2092,14 @@ void View3D::updateMeasure( bool live )
 		txt += m_hasFloor ? QStringLiteral( "<br>Okno (podlaha definovaná): 1. klik parapet, 2. horní hrana okna, pak Enter." )
 		                  : QStringLiteral( "<br>Okno: 1. klik podlaha, 2. parapet, 3. horní hrana okna, pak Enter." );
 	}
-	setMeasures( pts, m_auxN, 2.0 * m_scale );
+	if ( beamMode() )
+	{
+		setBeamPreview( clicks ); // obdélník průřezu (natočený podle prvních dvou bodů)
+	}
+	else
+	{
+		setMeasures( pts, m_auxN, 2.0 * m_scale );
+	}
 	m_info->setText( txt );
 	winRedraw( !live || m_mp.empty(), false );
 }
@@ -2212,7 +2337,7 @@ void View3D::writeMeasured()
 	{
 		return;
 	}
-	const int need = measNeeded();
+	const int need = beamMode() ? 2 : measNeeded(); // trám: Enter už po 2 bodech (úhlopříčka)
 	if ( static_cast<int>( m_mp.size() ) < need )
 	{
 		if ( floorMode() )
@@ -2221,7 +2346,7 @@ void View3D::writeMeasured()
 		}
 		else if ( beamMode() )
 		{
-			m_info->setText( QStringLiteral( "<b>Trám</b> – klikněte protilehlé rohy průřezu trámu (2 body), pak Enter." ) );
+			m_info->setText( QStringLiteral( "<b>Trám</b> – 1. a 2. klik = hrana průřezu, 3. klik = protější hrana, pak Enter (po 2 klicích Enter = protilehlé rohy)." ) );
 		}
 		else if ( measTotal() == 3 )
 		{
@@ -2259,7 +2384,7 @@ void View3D::writeMeasured()
 	}
 	else if ( mode == 5 )
 	{
-		txt = beamText( P[0], P[1] );
+		txt = m_mp.size() >= 3 ? beamText3( m_mp ) : beamText( P[0], P[1] );
 	}
 	else
 	{

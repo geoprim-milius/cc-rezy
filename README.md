@@ -166,7 +166,7 @@ Bere se svislý rozdíl, zaokrouhlený na cm, zapsaný v mm, jako text podél č
 - *Překlad* (2 kliky): `Vp=2060`;
 - *Strop* (2 kliky): `Vs=2650` (výška stropu);
 - *Podlaha* (1 klik): `+0,150 (245,320)` – výška podlahy relativně k ±0,000 a v Bpv;
-- *Trám* (2 kliky na protilehlé rohy průřezu – spodní roh a horní roh u stropu): `250x(230)` = šířka x (výška) v mm zaokrouhlené na cm; umisťuje se vždy ručně – 1. klik začátek odkazové čáry u trámu, 2. klik lom, text nad vodorovnou čarou (hladina PREKLADY, plná čára);
+- *Trám* (od v1.57 3 kliky: 1. a 2. klik = jedna hrana průřezu – její délka je šířka, může být i šikmo; 3. klik = protější hrana – kolmá vzdálenost je výška; náhled = žlutý natočený obdélník se šířkou a výškou. Po 2 klicích Enter = postaru protilehlé rohy, osově): `250x(230)` = šířka x (výška) v mm zaokrouhlené na cm; umisťuje se vždy ručně – 1. klik začátek odkazové čáry u trámu, 2. klik lom, text nad vodorovnou čarou (hladina PREKLADY, plná čára);
 - *Výška* (2 kliky): `2060`.
 Tlačítko **Text 90°** (klávesa **B**, když je myš nad oknem pomocného řezu) zapnuté = text otočený o 90° (kolmo na čáru řezu, začíná u čáry a čte se zdola nahoru), vypnuté = text podél čáry.
 Zaškrtnuté **ručně**: text se neumístí sám, ale visí na kurzoru (podél čáry řezu) a položíte ho klikem do půdorysu (Esc = zrušit) – když je na jednom místě víc údajů.
@@ -223,7 +223,7 @@ V okně kresby **F12** spustí měření (15 s, F12 = ukončit dřív): hýbejte
 Od v1.50: seznam čar pro přichytávání se pamatuje mezi pohyby myši (přestaví se jen při změně výkresu nebo pohledu); 3D náhled a pomocný řez se po kreslení obnoví až po krátké pauze (0,3 s), ne po každé čáře.
 
 ## Rychlé kreslení čar (od v1.51)
-Čáry výkresu kreslí vrstva Řezů (spolu s popisky, z obrázku okna), ne CloudCompare spolu s mračnem – po nakreslení nebo úpravě čáry se proto nepřekresluje mračno a klik je okamžitý i u velkého mračna. Data čar (ukládání, DGN, Zpět) se nemění; když se kreslení vypne, kreslí čáry zase CloudCompare. Přepínač **Řezy a pohledy → Zobrazení → Rychlé kreslení čar** nebo **Ctrl+F12** – vypnuto = čáry kreslí CloudCompare přesně jako dřív (pro porovnání). Rozdíl: žlutý rámeček vybraného mračna (výběr v DB Tree) je jen kolem mračna, ne kolem mračna i čar.
+Čáry výkresu kreslí vrstva Řezů (spolu s popisky, z obrázku okna), ne CloudCompare spolu s mračnem – po nakreslení nebo úpravě čáry se proto nepřekresluje mračno a klik je okamžitý i u velkého mračna. Data čar (ukládání, DGN, Zpět) se nemění; když se kreslení vypne, kreslí čáry zase CloudCompare. Přepínač **Řezy a pohledy → Zobrazení → Rychlé kreslení čar** nebo **Ctrl+F12** – vypnuto = čáry kreslí CloudCompare přesně jako dřív (pro porovnání). **Ctrl+Shift+F12** = diagnostika: výpis všech oken aplikace (třída, název, poloha, viditelnost, nativní podokna pomocného řezu a 3D náhledu) do konzole a do schránky – stačí vložit Ctrl+V do zprávy. Rozdíl: žlutý rámeček vybraného mračna (výběr v DB Tree) je jen kolem mračna, ne kolem mračna i čar.
 
 ### Čitelnost textů
 

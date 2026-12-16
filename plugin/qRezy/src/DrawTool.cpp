@@ -6864,6 +6864,13 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 			if ( event->type() == QEvent::KeyPress )
 				setOrtho( !m_ortho );
 		}
+		else if ( k == Qt::Key_F12 && ctrl && ( static_cast<QKeyEvent*>( event )->modifiers() & Qt::ShiftModifier ) )
+		{
+			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )
+			{
+				Q_EMIT diagRequested(); // Ctrl+Shift+F12 = výpis oken (diagnostika)
+			}
+		}
 		else if ( k == Qt::Key_F12 && ctrl )
 		{
 			if ( event->type() == QEvent::KeyPress && !static_cast<QKeyEvent*>( event )->isAutoRepeat() )

@@ -246,6 +246,9 @@ private:
 	int measTotal() const;  //!< počet bodů měření včetně podlahy (okno 3, podlaha 1, jinak 2)
 	bool floorMode() const; //!< režim zápisu Podlaha (výška podlahy)
 	bool beamMode() const;  //!< režim zápisu Trám (šířka x (výška))
+	std::vector<CCVector3d> beamRect( const std::vector<CCVector3d>& p, double* w, double* h ) const;
+	QString beamText3( const std::vector<CCVector3d>& p ) const;
+	void setBeamPreview( const std::vector<CCVector3d>& p );
 	QString beamText( const CCVector3d& A, const CCVector3d& B ) const;
 	QString floorText( const CCVector3d& P ) const;
 	std::vector<CCVector3d> measPts( const std::vector<CCVector3d>& clicks ) const; //!< kliky + podlaha

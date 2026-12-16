@@ -47,6 +47,9 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLocale>
+#include <QGuiApplication>
+#include <QWindow>
+#include <QClipboard>
 #include <QFrame>
 #include <QMainWindow>
 #include <QStatusBar>
@@ -236,6 +239,7 @@ RezDock::RezDock( ccMainAppInterface* app, QWidget* parent )
 			m_toolGroup->setExclusive( true );
 		}
 	} );
+	connect( m_draw, &DrawTool::diagRequested, this, [this]() { dumpWindows(); } );
 	connect( m_draw, &DrawTool::roomLabelEditRequested, this, [this]( int id, const DrawTool::RoomLabelData& d ) { roomLabelDialog( &d, id ); } );
 	connect( m_draw, &DrawTool::rotateViewRequested, this, [this]( double a ) { m_viewAngle = a; topView(); storeState( true ); focusView(); } ); // natočení hned do projektu (i při uložení přes CC)
 	connect( m_draw, &DrawTool::show3DRequested, this, [this]( double x, double y, double z ) { m_draw->clearPin(); show3DAt( x, y, z, true ); } );
@@ -3588,6 +3592,65 @@ bool RezDock::ensure3D( bool aux )
 		refresh3DLines();
 	}
 	return ok;
+}
+
+void RezDock::dumpWindows()
+{
+	// diagnostika (Ctrl+Shift+F12): všechna okna a nativní podokna aplikace → konzole + schránka
+	QStringList out;
+	out << QStringLiteral( "[Řezy] Výpis oken (Ctrl+Shift+F12)" );
+	auto rectS = []( const QRect& r ) { return QStringLiteral( "%1,%2 %3x%4" ).arg( r.x() ).arg( r.y() ).arg( r.width() ).arg( r.height() ); };
+	out << QStringLiteral( "-- QWindow (vše):" );
+	for ( QWindow* w : QGuiApplication::allWindows() )
+	{
+		out << QStringLiteral( "  %1 \"%2\" vis=%3 geo=%4 parent=%5 transient=%6 flags=0x%7 title=\"%8\"" )
+		           .arg( QString::fromLatin1( w->metaObject()->className() ), w->objectName() )
+		           .arg( w->isVisible() ? 1 : 0 )
+		           .arg( rectS( w->geometry() ) )
+		           .arg( w->parent() ? QString::fromLatin1( w->parent()->metaObject()->className() ) : QStringLiteral( "-" ) )
+		           .arg( w->transientParent() ? QString::fromLatin1( w->transientParent()->metaObject()->className() ) : QStringLiteral( "-" ) )
+		           .arg( static_cast<unsigned>( w->flags() ), 0, 16 )
+		           .arg( w->title() );
+	}
+	out << QStringLiteral( "-- viditelné QWidget nejvyšší úrovně:" );
+	for ( QWidget* w : QApplication::topLevelWidgets() )
+	{
+		if ( !w->isVisible() )
+		{
+			continue;
+		}
+		out << QStringLiteral( "  %1 \"%2\" geo=%3 title=\"%4\"" ).arg( QString::fromLatin1( w->metaObject()->className() ), w->objectName(), rectS( w->frameGeometry() ), w->windowTitle() );
+	}
+	out << QStringLiteral( "-- nativní podokna (pomocný řez, 3D náhled, Řezy):" );
+	for ( QWidget* root : { static_cast<QWidget*>( m_viewAux ), static_cast<QWidget*>( m_view3D ), static_cast<QWidget*>( this ) } )
+	{
+		if ( !root )
+		{
+			continue;
+		}
+		QList<QWidget*> all = root->findChildren<QWidget*>();
+		all.prepend( root );
+		for ( QWidget* w : all )
+		{
+			if ( !w->internalWinId() && !w->testAttribute( Qt::WA_NativeWindow ) && !w->isWindow() )
+			{
+				continue;
+			}
+			out << QStringLiteral( "  [%1] %2 \"%3\" vis=%4 window=%5 geoGlobal=%6" )
+			           .arg( QString::fromLatin1( root->metaObject()->className() ) )
+			           .arg( QString::fromLatin1( w->metaObject()->className() ), w->objectName() )
+			           .arg( w->isVisible() ? 1 : 0 )
+			           .arg( w->isWindow() ? 1 : 0 )
+			           .arg( rectS( QRect( w->mapToGlobal( QPoint( 0, 0 ) ), w->size() ) ) );
+		}
+	}
+	const QString text = out.join( '\n' );
+	for ( const QString& line : out )
+	{
+		m_app->dispToConsole( line );
+	}
+	QApplication::clipboard()->setText( text );
+	m_app->dispToConsole( QStringLiteral( "[Řezy] Výpis oken je ve schránce – vložte ho (Ctrl+V) do zprávy." ) );
 }
 
 void RezDock::pushRoomMarks( View3D* v ) const
