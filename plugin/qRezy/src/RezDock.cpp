@@ -83,6 +83,13 @@
 #include <limits>
 #include <vector>
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace
 {
 	QDoubleSpinBox* makeSpin( double min, double max, double value, double step, int decimals, const QString& suffix )
@@ -240,6 +247,12 @@ RezDock::RezDock( ccMainAppInterface* app, QWidget* parent )
 		}
 	} );
 	connect( m_draw, &DrawTool::diagRequested, this, [this]() { dumpWindows(); } );
+	{
+		// Ctrl+Shift+F12 platí v celé aplikaci (i nad plovoucím pomocným řezem)
+		auto* sc = new QShortcut( QKeySequence( Qt::CTRL | Qt::SHIFT | Qt::Key_F12 ), m_app->getMainWindow() );
+		sc->setContext( Qt::ApplicationShortcut );
+		connect( sc, &QShortcut::activated, this, [this]() { dumpWindows(); } );
+	}
 	connect( m_draw, &DrawTool::roomLabelEditRequested, this, [this]( int id, const DrawTool::RoomLabelData& d ) { roomLabelDialog( &d, id ); } );
 	connect( m_draw, &DrawTool::rotateViewRequested, this, [this]( double a ) { m_viewAngle = a; topView(); storeState( true ); focusView(); } ); // natočení hned do projektu (i při uložení přes CC)
 	connect( m_draw, &DrawTool::show3DRequested, this, [this]( double x, double y, double z ) { m_draw->clearPin(); show3DAt( x, y, z, true ); } );
@@ -3644,6 +3657,95 @@ void RezDock::dumpWindows()
 			           .arg( rectS( QRect( w->mapToGlobal( QPoint( 0, 0 ) ), w->size() ) ) );
 		}
 	}
+#ifdef Q_OS_WIN
+	// Nativní okna Windows: okno pod kurzorem (i cizí program) + všechna okna tohoto procesu
+	struct WinDump
+	{
+		static QString describe( HWND h )
+		{
+			wchar_t cls[256] = { 0 };
+			wchar_t title[256] = { 0 };
+			GetClassNameW( h, cls, 255 );
+			GetWindowTextW( h, title, 255 );
+			RECT r = {};
+			GetWindowRect( h, &r );
+			DWORD pid = 0;
+			GetWindowThreadProcessId( h, &pid );
+			QString exe;
+			if ( HANDLE ph = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid ) )
+			{
+				wchar_t buf[MAX_PATH] = { 0 };
+				DWORD n = MAX_PATH;
+				if ( QueryFullProcessImageNameW( ph, 0, buf, &n ) )
+				{
+					exe = QString::fromWCharArray( buf, static_cast<int>( n ) ).section( '\\', -1 );
+				}
+				CloseHandle( ph );
+			}
+			const LONG_PTR st = GetWindowLongPtrW( h, GWL_STYLE );
+			const LONG_PTR ex = GetWindowLongPtrW( h, GWL_EXSTYLE );
+			return QStringLiteral( "hwnd=0x%1 class=\"%2\" title=\"%3\" rect=%4,%5 %6x%7 vis=%8 style=0x%9 ex=0x%10 pid=%11 exe=%12 owner=0x%13 parent=0x%14" )
+			    .arg( reinterpret_cast<quintptr>( h ), 0, 16 )
+			    .arg( QString::fromWCharArray( cls ), QString::fromWCharArray( title ) )
+			    .arg( r.left ).arg( r.top ).arg( r.right - r.left ).arg( r.bottom - r.top )
+			    .arg( IsWindowVisible( h ) ? 1 : 0 )
+			    .arg( static_cast<quint64>( st ), 0, 16 ).arg( static_cast<quint64>( ex ), 0, 16 )
+			    .arg( pid ).arg( exe )
+			    .arg( reinterpret_cast<quintptr>( GetWindow( h, GW_OWNER ) ), 0, 16 )
+			    .arg( reinterpret_cast<quintptr>( GetParent( h ) ), 0, 16 );
+		}
+		static BOOL CALLBACK topProc( HWND h, LPARAM lp )
+		{
+			auto* d = reinterpret_cast<std::pair<QStringList*, DWORD>*>( lp );
+			DWORD pid = 0;
+			GetWindowThreadProcessId( h, &pid );
+			if ( pid == d->second && IsWindowVisible( h ) )
+			{
+				d->first->append( QStringLiteral( "  " ) + describe( h ) );
+				EnumChildWindows( h, &childProc, lp );
+			}
+			return TRUE;
+		}
+		static BOOL CALLBACK childProc( HWND h, LPARAM lp )
+		{
+			auto* d = reinterpret_cast<std::pair<QStringList*, DWORD>*>( lp );
+			if ( IsWindowVisible( h ) )
+			{
+				d->first->append( QStringLiteral( "    · " ) + describe( h ) );
+			}
+			return TRUE;
+		}
+	};
+	{
+		POINT cp = {};
+		GetCursorPos( &cp );
+		out << QStringLiteral( "-- Windows: okno pod kurzorem (%1,%2):" ).arg( cp.x ).arg( cp.y );
+		if ( HWND h = WindowFromPoint( cp ) )
+		{
+			out << QStringLiteral( "  " ) + WinDump::describe( h );
+			HWND root = GetAncestor( h, GA_ROOT );
+			if ( root && root != h )
+			{
+				out << QStringLiteral( "  kořen: " ) + WinDump::describe( root );
+			}
+		}
+		// všechna okna nad kurzorem v pořadí Z (shora), i průhledná pro myš
+		out << QStringLiteral( "-- Windows: viditelná okna nejvyšší úrovně obsahující bod kurzoru (shora dolů):" );
+		int cnt = 0;
+		for ( HWND h = GetTopWindow( nullptr ); h && cnt < 25; h = GetWindow( h, GW_HWNDNEXT ) )
+		{
+			RECT r = {};
+			if ( IsWindowVisible( h ) && GetWindowRect( h, &r ) && PtInRect( &r, cp ) )
+			{
+				out << QStringLiteral( "  " ) + WinDump::describe( h );
+				++cnt;
+			}
+		}
+		out << QStringLiteral( "-- Windows: viditelná okna tohoto procesu (CloudCompare):" );
+		std::pair<QStringList*, DWORD> d( &out, GetCurrentProcessId() );
+		EnumWindows( &WinDump::topProc, reinterpret_cast<LPARAM>( &d ) );
+	}
+#endif
 	const QString text = out.join( '\n' );
 	for ( const QString& line : out )
 	{
