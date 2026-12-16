@@ -102,7 +102,8 @@ public:
 		RoomLabel,    //!< popis místnosti: klik do místnosti → pomocný řez (podlaha, strop) → okno s údaji → umístění (případně s odkazovou čárou)
 		RefCopy,      //!< převzít z reference pohledu: obdélník 2 kliky → čáry reference uvnitř se zkopírují do výkresu
 		Info,         //!< informace o prvku: klik → okno s hladinou, typem, délkou, body…
-		Dim           //!< délková kóta: 2 body, poloha kótovací čáry, další body = řetěz; pravé = konec
+		Dim,          //!< délková kóta: 2 body, poloha kótovací čáry, další body = řetěz; pravé = konec
+		ExtendTo      //!< prodloužit / zkrátit všechny vybrané čáry k jedné cílové čáře (7·9)
 	};
 
 	enum class SnapType
@@ -167,6 +168,7 @@ public:
 	void testFill( int n );
 	void testOffset();
 	void testRoom();
+	void testExtendTo();
 	//! směr textu čitelný na obrazovce (zleva doprava, svislý zdola nahoru), podle natočení půdorysu
 	CCVector2d readableDir( const CCVector2d& dir ) const;
 	static constexpr double ReadableTol = 0.035; //!< ~2° od svislice = svislý text
@@ -498,6 +500,8 @@ private:
 	static bool isArc( const ccHObject* obj );
 	std::vector<CCVector2d> polyPoints( ccPolyline* poly ) const;
 	void setPolyPoints( ccPolyline* poly, const std::vector<CCVector2d>& pts, UndoItem* undo );
+	//! prodloužit / zkrátit čáry výběru k cílové čáře (bližší konec na průsečík); vrací počet upravených, skipped = přeskočené
+	int extendAllTo( ccPolyline* target, int& skipped );
 	//! posun prvku (čára, oblouk, text) o d; copy = vytvořit kopii
 	void translateItem( ccPolyline* poly, const CCVector2d& d, bool copy, UndoItem* undo );
 	bool rejectArc( ccPolyline* poly );

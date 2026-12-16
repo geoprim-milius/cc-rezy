@@ -1269,6 +1269,7 @@ void RezDock::buildToolbar()
 		{ DrawTool::Mode::Extend, "extend", "Prodloužit", "Klik u konce čáry, nový konec nebo celková délka." },
 		{ DrawTool::Mode::Corner, "corner", "Roh", "Dvě čáry do průsečíku; klikejte na části, které zůstanou." },
 		{ DrawTool::Mode::Trim, "trim", "Oříznout", "Hraniční čára, pak čáry k oříznutí / prodloužení." },
+		{ DrawTool::Mode::ExtendTo, "extendto", "Prodloužit k čáře", "Prodloužit / zkrátit víc čar najednou (7·9): vyberte čáry (klik přidá / odebere, okno tažením; nebo je vyberte předem ve Výběru), Enter nebo pravé = hotovo, pak klik na cílovou čáru → u každé čáry se konec bližší cílové čáře posune na průsečík s ní (cílová čára se bere jako nekonečná). Jeden krok Zpět. Přeskočí rovnoběžné, oblouky a uzavřené čáry." },
 		{ DrawTool::Mode::InsertVertex, "insvertex", "Vložit vrchol", "Klik na čáru, pak umístit nový vrchol." },
 		{ DrawTool::Mode::DeleteVertex, "delvertex", "Smazat vrchol", "Klik na spoj dvou čar → jedna čára." },
 		{ DrawTool::Mode::Delete, "delete", "Smazat", "Klik na čáru (s výběrem smaže výběr)." },
@@ -1800,7 +1801,7 @@ void RezDock::buildToolbar()
 		buildToolPalette( {
 			{ QStringLiteral( "Manipulace\n3" ), { { T( DrawTool::Mode::Copy ), "3·1" }, { T( DrawTool::Mode::Move ), "3·2" }, { T( DrawTool::Mode::Rotate ), "3·4" }, { T( DrawTool::Mode::Offset ), "3·9" } } },
 			{ QStringLiteral( "Úpravy\n7" ), { { T( DrawTool::Mode::Modify ), "7·1" }, { T( DrawTool::Mode::Break ), "7·2" }, { T( DrawTool::Mode::Extend ), "7·3" }, { T( DrawTool::Mode::Corner ), "7·4" },
-			                                    { T( DrawTool::Mode::Trim ), "7·5" }, { T( DrawTool::Mode::BreakLine ), "7·6" }, { T( DrawTool::Mode::InsertVertex ), "7·7" }, { T( DrawTool::Mode::DeleteVertex ), "7·8" },
+			                                    { T( DrawTool::Mode::Trim ), "7·5" }, { T( DrawTool::Mode::BreakLine ), "7·6" }, { T( DrawTool::Mode::InsertVertex ), "7·7" }, { T( DrawTool::Mode::DeleteVertex ), "7·8" }, { T( DrawTool::Mode::ExtendTo ), "7·9" },
 			                                    { T( DrawTool::Mode::Delete ), "8" } } },
 		} );
 		m_cloudAct = mkAct( "cloud", QStringLiteral( "Zobrazit mračno" ), QStringLiteral( "Body mračna ukázat / skrýt – kresba zůstane vidět (funguje i u velkých mračen s plátkem)" ), true );
@@ -6340,6 +6341,15 @@ void RezDock::selfTest()
 	QTimer::singleShot( 2000, this, [this, mark]()
 	{
 		m_drawAct->setChecked( true );
+		if ( !qEnvironmentVariableIsEmpty( "QREZY_TEST_EXTEND" ) )
+		{
+			QTimer::singleShot( 2000, this, [this, mark]()
+			{
+				m_draw->testExtendTo();
+				mark( QStringLiteral( "extend.ready" ) );
+			} );
+			return;
+		}
 		if ( !qEnvironmentVariableIsEmpty( "QREZY_TEST_ROOM" ) )
 		{
 			QTimer::singleShot( 2000, this, [this, mark]()

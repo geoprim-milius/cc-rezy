@@ -139,6 +139,20 @@ namespace Icons
 				p.drawLine( QPointF( 12, 20 ), QPointF( 12, 26 ) );
 				p.drawLine( QPointF( 20, 15 ), QPointF( 20, 21 ) );
 			}
+			else if ( n == "extendto" )
+			{
+				// cílová čára (svislá) a tři čáry prodloužené k ní
+				p.setPen( QPen( Blue, 2.4 ) );
+				p.drawLine( QPointF( 24, 3 ), QPointF( 24, 29 ) );
+				p.setPen( QPen( Ink, 2.2 ) );
+				p.drawLine( QPointF( 3, 8 ), QPointF( 14, 8 ) );
+				p.drawLine( QPointF( 3, 16 ), QPointF( 10, 16 ) );
+				p.drawLine( QPointF( 3, 24 ), QPointF( 16, 24 ) );
+				p.setPen( QPen( Accent, 1.5, Qt::DashLine ) );
+				p.drawLine( QPointF( 14, 8 ), QPointF( 24, 8 ) );
+				p.drawLine( QPointF( 10, 16 ), QPointF( 24, 16 ) );
+				p.drawLine( QPointF( 16, 24 ), QPointF( 24, 24 ) );
+			}
 			else if ( n == "trim" )
 			{
 				// hranice (svislá) a čáry oříznuté / prodloužené k ní

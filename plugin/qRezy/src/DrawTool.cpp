@@ -684,11 +684,17 @@ void DrawTool::setMode( Mode m )
 	}
 	m_mode = m;
 	// výběr zůstává jen pro výběr, přesun a kopii
-	if ( m != Mode::Select && m != Mode::Move && m != Mode::Copy && m != Mode::Rotate )
+	if ( m != Mode::Select && m != Mode::Move && m != Mode::Copy && m != Mode::Rotate && m != Mode::ExtendTo )
 	{
 		setSelection( {} );
 	}
 	resetTool();
+	if ( m == Mode::ExtendTo && !m_selSet.empty() )
+	{
+		m_step = 1; // čáry už vybrané → rovnou cílová čára
+		updateTip();
+		updateStatus();
+	}
 	if ( ( m == Mode::Move || m == Mode::Copy || m == Mode::Rotate ) && !m_selSet.empty() )
 	{
 		m_step = 1; // rovnou výchozí bod
@@ -1876,6 +1882,97 @@ void DrawTool::setPolyPoints( ccPolyline* poly, const std::vector<CCVector2d>& p
 	poly->setMetaData( "qRezy.fz", m_frame.N.z * m_frame.back );
 	verts->invalidateBoundingBox();
 	poly->prepareDisplayForRefresh();
+}
+
+int DrawTool::extendAllTo( ccPolyline* target, int& skipped )
+{
+	skipped = 0;
+	ArcP tArc;
+	const bool tIsArc = arcOf( target, tArc );
+	CCVector2d ta;
+	CCVector2d tb;
+	if ( !tIsArc && !lineEnds( target, ta, tb ) )
+	{
+		return 0;
+	}
+	auto distTo = [&]( const CCVector2d& P )
+	{
+		if ( tIsArc )
+		{
+			return std::abs( ( P - tArc.c ).norm() - tArc.r );
+		}
+		const CCVector2d d = tb - ta;
+		const double L = d.norm();
+		return L > 1e-12 ? std::abs( d.x * ( P.y - ta.y ) - d.y * ( P.x - ta.x ) ) / L : ( P - ta ).norm();
+	};
+	UndoItem u;
+	int done = 0;
+	const std::vector<ccPolyline*> sel = m_selSet;
+	for ( ccPolyline* p : sel )
+	{
+		if ( p == target || !lineExists( p ) || isText( p ) || isSymbol( p ) || isArc( p ) )
+		{
+			if ( p != target )
+				++skipped;
+			continue;
+		}
+		std::vector<CCVector2d> pts = polyPoints( p );
+		const size_t n = pts.size();
+		if ( n < 2 || ( n > 2 && ( pts.front() - pts.back() ).norm() < 1e-9 ) )
+		{
+			++skipped; // uzavřená lomená čára (rámeček)
+			continue;
+		}
+		// posune se konec bližší cílové čáře, po směru krajního úseku
+		const size_t e = distTo( pts.front() ) <= distTo( pts.back() ) ? 0 : n - 1;
+		const CCVector2d P = pts[e];
+		const CCVector2d inner = ( e == 0 ) ? pts[1] : pts[n - 2];
+		CCVector2d I;
+		bool ok = false;
+		if ( tIsArc )
+		{
+			double best = 1e300;
+			for ( const CCVector2d& h : circleLineHits( tArc.c, tArc.r, inner, P ) )
+			{
+				const double dd = ( h - P ).norm();
+				if ( dd < best )
+				{
+					best = dd;
+					I = h;
+					ok = true;
+				}
+			}
+		}
+		else
+		{
+			ok = lineIntersection( inner, P, ta, tb, I );
+		}
+		if ( !ok || paramOn( inner, P, I ) <= 1e-6 )
+		{
+			++skipped; // rovnoběžná / mine oblouk / úsek by se obrátil
+			continue;
+		}
+		if ( ( I - P ).norm() < 1e-9 )
+		{
+			++done; // už leží na cílové čáře
+			continue;
+		}
+		if ( n == 2 )
+		{
+			setLine( p, e == 0 ? I : pts[0], e == 0 ? pts[1] : I, &u );
+		}
+		else
+		{
+			pts[e] = I;
+			setPolyPoints( p, pts, &u );
+		}
+		++done;
+	}
+	if ( !u.empty() )
+	{
+		pushUndo( std::move( u ) );
+	}
+	return done;
 }
 
 void DrawTool::translateItem( ccPolyline* poly, const CCVector2d& d, bool copy, UndoItem* undo )
@@ -4134,6 +4231,25 @@ void DrawTool::onDataPoint( const QPoint& pos )
 		}
 		break;
 	}
+	case Mode::ExtendTo:
+	{
+		if ( m_step == 1 )
+		{
+			ccPolyline* t = pickLine( pos );
+			if ( !t || isText( t ) || isSymbol( t ) )
+			{
+				m_flash = QStringLiteral( "Prodloužit k čáře: klikněte na cílovou čáru" );
+				break;
+			}
+			int skipped = 0;
+			const int n = extendAllTo( t, skipped );
+			setSelection( {} );
+			m_step = 0;
+			m_flash = skipped > 0 ? QStringLiteral( "Prodloužit k čáře: upraveno %1, přeskočeno %2 (rovnoběžné, oblouky, uzavřené nebo by se čára obrátila)" ).arg( n ).arg( skipped )
+			                      : QStringLiteral( "Prodloužit k čáře: upraveno %1 čar" ).arg( n );
+		}
+		break;
+	}
 	case Mode::Trim:
 	{
 		// oříznout/prodloužit k prvku: 1. čára = hranice, pak libovolně čar k oříznutí
@@ -4983,7 +5099,7 @@ void DrawTool::updateTip()
 	}
 
 	// okno výběru: zleva doprava modré (uvnitř), zprava doleva zelené čárkované (křížem)
-	if ( ( m_mode == Mode::Select || m_mode == Mode::RefCopy ) && m_winDragging )
+	if ( ( m_mode == Mode::Select || m_mode == Mode::RefCopy || m_mode == Mode::ExtendTo ) && m_winDragging )
 	{
 		const QPointF g0 = m_win->toCornerGLCoordinates( m_winStart.x(), m_winStart.y() );
 		const QPointF g1 = m_win->toCornerGLCoordinates( m_mousePos.x(), m_mousePos.y() );
@@ -5711,7 +5827,7 @@ void DrawTool::showToolMenu( int group )
 			{ 6, "Rozdělit čarou  (řezná čára přes více čar)", true, Mode::BreakLine },
 			{ 7, "Vložit vrchol  (Insert Vertex)", true, Mode::InsertVertex },
 			{ 8, "Smazat vrchol  (Delete Vertex)", true, Mode::DeleteVertex },
-			{ 9, "Zaoblit  (Circular Fillet)", false, Mode::Line },
+			{ 9, "Prodloužit k čáře  (výběr čar → cílová čára)", true, Mode::ExtendTo },
 			{ 0, "Parabolické zaoblení  (Parabolic Fillet)", false, Mode::Line },
 			{ Qt::Key_Q, "Zkosit  (Chamfer)", false, Mode::Line },
 		};
@@ -5802,6 +5918,7 @@ bool DrawTool::pickingCursor() const
 	{
 	case Mode::Delete:
 	case Mode::DeleteVertex:
+	case Mode::ExtendTo:
 		return true;
 	case Mode::Select:
 	case Mode::Modify:
@@ -6024,6 +6141,10 @@ void DrawTool::updateStatus()
 	case Mode::DeleteVertex:
 		prompt = QStringLiteral( "Smazat vrchol: klikněte na spoj dvou čar" );
 		break;
+	case Mode::ExtendTo:
+		prompt = m_step == 0 ? QStringLiteral( "Prodloužit k čáře: vyberte čáry (klik přidá / odebere, okno tažením), Enter nebo pravé = hotovo (vybráno %1)" ).arg( m_selSet.size() )
+		                     : QStringLiteral( "Prodloužit k čáře: klikněte na cílovou čáru (%1 čar se prodlouží / zkrátí); pravé = zpět k výběru" ).arg( m_selSet.size() );
+		break;
 	case Mode::Trim:
 		prompt = m_step == 0 ? QStringLiteral( "Oříznout k prvku: vyberte hraniční čáru" )
 		                     : QStringLiteral( "Oříznout k prvku: klikněte na čáry (na část, která zůstane); reset = nová hranice" );
@@ -6213,6 +6334,13 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 					m_winStart = e->pos();
 				}
 			}
+			else if ( m_mode == Mode::ExtendTo && m_step == 0 )
+			{
+				// prodloužit k čáře: výběr čar jako ve Výběru (klik přidá / odebere, okno)
+				m_winPressed = true;
+				m_winDragging = false;
+				m_winStart = e->pos();
+			}
 			else if ( m_mode == Mode::RefCopy && !m_frame.plan )
 			{
 				// převzít z reference: výběr jako ve Výběru (klik, okno), Enter = zkopírovat
@@ -6307,7 +6435,7 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 		else if ( e->button() == Qt::LeftButton && m_winPressed )
 		{
 			m_winPressed = false;
-			const bool ctrl = ( e->modifiers() & Qt::ControlModifier );
+			const bool ctrl = ( e->modifiers() & Qt::ControlModifier ) || m_mode == Mode::ExtendTo; // prodloužit k čáře: výběr se vždy přidává
 			if ( m_winDragging )
 			{
 				m_winDragging = false;
@@ -6419,6 +6547,16 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 				return true;
 			}
 			m_cycle.clear();
+			// prodloužit k čáře: pravé při výběru = hotovo → cílová čára; pravé u cílové = zpět k výběru (výběr zůstane)
+			if ( m_mode == Mode::ExtendTo && ( m_step == 1 || !m_selSet.empty() ) )
+			{
+				m_step = m_step == 0 ? 1 : 0;
+				updateStatus();
+				keepCrossCursor();
+				updateTip();
+				redraw2D();
+				return true;
+			}
 			// délková kóta s ručním textem: pravé při čekání na text = text automaticky
 			if ( m_mode == Mode::Dim && m_dimWaitText )
 			{
@@ -6721,6 +6859,16 @@ bool DrawTool::eventFilter( QObject* obj, QEvent* event )
 				}
 				updateTip();
 				updateStatus();
+				redraw2D();
+			}
+		}
+		else if ( ( k == Qt::Key_Return || k == Qt::Key_Enter ) && m_typed.isEmpty() && m_mode == Mode::ExtendTo && m_step == 0 && !m_selSet.empty() )
+		{
+			if ( event->type() == QEvent::KeyPress )
+			{
+				m_step = 1;
+				updateStatus();
+				updateTip();
 				redraw2D();
 			}
 		}
@@ -10825,6 +10973,35 @@ void DrawTool::setSnapOn( bool on )
 	updateTip();
 	redrawOverlay();
 	Q_EMIT snapOnChanged( on );
+}
+
+void DrawTool::testExtendTo()
+{
+	// samotest Prodloužit k čáře: cíl svislá x=5; čáry krátké (prodloužit), přesahující (zkrátit), lomená, rovnoběžná (přeskočit)
+	const double s = m_scale;
+	UndoItem u;
+	ccPolyline* tgt = addLine( CCVector2d( 5, -10 ) * s, CCVector2d( 5, 10 ) * s, 0, false, &u );
+	ccPolyline* l1 = addLine( CCVector2d( 0, 0 ) * s, CCVector2d( 3, 0 ) * s, 0, false, &u );
+	ccPolyline* l2 = addLine( CCVector2d( 7, 1 ) * s, CCVector2d( 1, 1 ) * s, 0, false, &u );
+	ccPolyline* l3 = addLine( CCVector2d( 0, 2 ) * s, CCVector2d( 4, 3 ) * s, 0, false, &u );
+	ccPolyline* par = addLine( CCVector2d( 6, 0 ) * s, CCVector2d( 6, 5 ) * s, 0, false, &u );
+	pushUndo( std::move( u ) );
+	setMode( Mode::ExtendTo );
+	setSelection( { l1, l2, l3, par } );
+	int skipped = 0;
+	const int n = extendAllTo( tgt, skipped );
+	auto chk = [&]( ccPolyline* p, CCVector2d A, CCVector2d B )
+	{
+		CCVector2d a;
+		CCVector2d b;
+		lineEnds( p, a, b );
+		return ( a - A * s ).norm() < 1e-6 && ( b - B * s ).norm() < 1e-6;
+	};
+	fprintf( stderr, "[testExtendTo] upraveno=%d preskoceno=%d (ocek. 3/1)\n", n, skipped );
+	fprintf( stderr, "[testExtendTo] prodlouzit: %s\n", chk( l1, CCVector2d( 0, 0 ), CCVector2d( 5, 0 ) ) ? "OK" : "FAIL" );
+	fprintf( stderr, "[testExtendTo] zkratit: %s\n", chk( l2, CCVector2d( 5, 1 ), CCVector2d( 1, 1 ) ) ? "OK" : "FAIL" );
+	fprintf( stderr, "[testExtendTo] sikma: %s\n", chk( l3, CCVector2d( 0, 2 ), CCVector2d( 5, 3.25 ) ) ? "OK" : "FAIL" );
+	fprintf( stderr, "[testExtendTo] rovnobezna beze zmeny: %s\n", chk( par, CCVector2d( 6, 0 ), CCVector2d( 6, 5 ) ) ? "OK" : "FAIL" );
 }
 
 void DrawTool::testRoom()

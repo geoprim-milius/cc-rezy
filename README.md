@@ -68,6 +68,7 @@ Dvojklik na kartu pás sbalí / rozbalí.
 | hranice | Oříznout k prvku | 7 → 5 | hraniční čára, pak čáry k oříznutí / prodloužení (klik na část, která zůstane) |
 | vrchol + | Vložit vrchol | 7 → 7 | klik na čáru, pak umístit nový vrchol (čára se zlomí) |
 | vrchol × | Smazat vrchol | 7 → 8 | klik na spoj dvou čar → jedna rovná čára |
+| ⟶│ | Prodloužit k čáře | 7 → 9 | víc čar najednou: vyberte čáry (klik přidá / odebere, okno tažením, nebo předem ve Výběru), Enter nebo pravé = hotovo, klik na cílovou čáru → každé čáře se konec bližší cílové čáře posune na průsečík s ní (prodlouží i zkrátí; cílová čára se bere jako nekonečná, může to být i oblouk). Lomená čára – jen krajní úsek. Přeskočí rovnoběžné, oblouky a uzavřené čáry. Jeden krok Zpět. Pravé u cílové čáry = zpět k výběru. (od v1.58) |
 | čáry s oranžovou | Rozdělit čarou | 7 → 6 | řezná čára 2 body → všechny čáry, které protne, se v průsečíku rozdělí (nic se nemaže); řezná čára a průsečíky se ukazují oranžově, počet v nápovědě; jeden krok Zpět |
 | křížek | Mazat | 8 / Del | klik na čáru (s výběrem smaže hned výběr) |
 | metr | Měřit | D | dva body → délka, vodorovně/výškově (ΔX/ΔY), úhel; ve výkresu kóta s patkami a délkou (i během měření) – délka kousek vedle čáry, ne přes ni |
