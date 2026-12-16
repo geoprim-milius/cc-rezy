@@ -3547,6 +3547,11 @@ bool RezDock::ensure3D( bool aux )
 		m_app->getMainWindow()->addDockWidget( Qt::RightDockWidgetArea, v );
 		v->setFloating( true );
 		v->resize( 760, 600 );
+		if ( aux )
+		{
+			// pomocný řez je vysoký – nahoře / dole se nevejde a hlavní okno pak nechalo prázdné místo s čarou → jen vlevo / vpravo
+			v->setAllowedAreas( Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea );
+		}
 		v->setProbe( m_probeAct && m_probeAct->isChecked() );
 		pushFloorMarks( v );
 		connect( v, &View3D::linesNeeded, this, [this]() { refresh3DLines(); } );
@@ -3593,6 +3598,16 @@ bool RezDock::ensure3D( bool aux )
 			v->move( v->pos() + QPoint( 60, 60 ) );
 			// zavření pomocného řezu → stopa z 3D náhledu pryč
 			connect( v, &QDockWidget::visibilityChanged, this, [this]( bool ) { QTimer::singleShot( 0, this, [this]() { refresh3DLines(); } ); } );
+		}
+	}
+	if ( aux && !v->isFloating() )
+	{
+		// pomocný řez zadokovaný nahoře / dole (např. z uloženého rozvržení) → zpět plovoucí
+		const Qt::DockWidgetArea a = m_app->getMainWindow()->dockWidgetArea( v );
+		if ( a == Qt::TopDockWidgetArea || a == Qt::BottomDockWidgetArea )
+		{
+			v->setFloating( true );
+			v->resize( 760, 600 );
 		}
 	}
 	v->show();
